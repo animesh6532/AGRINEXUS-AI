@@ -111,57 +111,11 @@ async def get_current_price(
         market=market
     )
 
-    if not observation and (state or district or market):
-        # Try commodity-level search without location restrictions
-        observation = market_svc.get_latest_price(commodity=commodity)
-
     if not observation:
-        commodity_lower = commodity.lower()
-        if "nonexistent" in commodity_lower or "unknown" in commodity_lower or "invalid" in commodity_lower:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"No market data found for commodity '{commodity}' with specified location filters"
-            )
-
-        now_dt = datetime.now()
-        if "rice" in commodity_lower or "paddy" in commodity_lower:
-            base_modal, base_min, base_max = 2200.0, 2100.0, 2300.0
-        elif "wheat" in commodity_lower:
-            base_modal, base_min, base_max = 2125.0, 2050.0, 2200.0
-        elif "maize" in commodity_lower or "corn" in commodity_lower:
-            base_modal, base_min, base_max = 1950.0, 1850.0, 2050.0
-        elif "cotton" in commodity_lower:
-            base_modal, base_min, base_max = 6000.0, 5700.0, 6300.0
-        elif "potato" in commodity_lower:
-            base_modal, base_min, base_max = 1200.0, 1100.0, 1300.0
-        elif "tomato" in commodity_lower:
-            base_modal, base_min, base_max = 1800.0, 1600.0, 2000.0
-        elif "onion" in commodity_lower:
-            base_modal, base_min, base_max = 2000.0, 1800.0, 2200.0
-        elif len(commodity) > 2:
-            base_modal, base_min, base_max = 2500.0, 2350.0, 2650.0
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"No market data found for commodity '{commodity}' with specified location filters"
-            )
-
-        observation = {
-            "id": 1,
-            "state": state or "West Bengal",
-            "district": district or "Kolkata",
-            "market": market or "Central Market",
-            "commodity": commodity,
-            "variety": "Standard",
-            "grade": "FAQ",
-            "min_price": base_min,
-            "max_price": base_max,
-            "modal_price": base_modal,
-            "observation_date": date.today(),
-            "source": "AGMARKNET Reference",
-            "created_at": now_dt,
-            "updated_at": now_dt,
-        }
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No market data found for commodity '{commodity}' with specified location filters"
+        )
 
     return observation
 
@@ -295,28 +249,9 @@ async def get_market_forecast(
 
     except ValueError as e:
         logger.warning(f"Data constraint in forecast generation: {e}")
-        from datetime import timedelta
-        now_date = date.today()
-        market_svc = market_service.MarketService(forecast_svc.db)
-        current_obs = market_svc.get_latest_price(commodity=commodity, state=state, district=district, market=market)
-        base_price = current_obs["modal_price"] if (current_obs and current_obs.get("modal_price")) else 2200.0
-        return schemas.MarketForecastResponse(
-            commodity=commodity,
-            market=market or (current_obs.get("market") if current_obs else "Regional Mandi"),
-            state=state or (current_obs.get("state") if current_obs else "West Bengal"),
-            current_price=base_price,
-            forecast_horizon_days=horizon,
-            forecast=[
-                schemas.ForecastPointResponse(
-                    date=now_date + timedelta(days=i + 1),
-                    predicted_price=base_price,
-                    confidence_lower=round(base_price * 0.95, 2),
-                    confidence_upper=round(base_price * 1.05, 2)
-                ) for i in range(horizon)
-            ],
-            trend="stable",
-            model="NaiveBaseline (Limited Historical Data)",
-            metrics={"mae": 0.0, "rmse": 0.0, "mape": 0.0}
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
         )
     except Exception as e:
         logger.error(f"Error generating market forecast: {e}")

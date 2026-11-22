@@ -39,6 +39,89 @@ from app.services.market_commodity_canonicalizer import (
 test_client = TestClient(app)
 
 
+@pytest.fixture(autouse=True, scope="module")
+def seed_market_data():
+    """Seed sample market observations into database for deterministic regression testing."""
+    from app.database.connection import SessionLocal
+    from app.database.models import MarketObservation
+
+    db = SessionLocal()
+    try:
+        # Delete any pre-existing test records to guarantee deterministic state
+        db.query(MarketObservation).filter(
+            MarketObservation.commodity.in_(["Paddy(Common)", "Masur Dal", "Brinjal", "Maize"])
+        ).delete(synchronize_session=False)
+        db.commit()
+
+        today = date.today()
+        # Seed Paddy(Common) in West Bengal (7 dates for trend testing)
+        for i in range(7):
+            obs_date = today - timedelta(days=7 - i)
+            db.add(MarketObservation(
+                state="West Bengal",
+                district="Bankura",
+                market="Khatra APMC",
+                commodity="Paddy(Common)",
+                variety="FAQ",
+                grade="FAQ",
+                min_price=2400.0,
+                max_price=2500.0,
+                modal_price=2441.0,
+                observation_date=obs_date,
+                source="data.gov.in"
+            ))
+        
+        # Seed Masur Dal in West Bengal, Nadia
+        db.add(MarketObservation(
+            state="West Bengal",
+            district="Nadia",
+            market="Chakdah APMC",
+            commodity="Masur Dal",
+            variety="FAQ",
+            grade="FAQ",
+            min_price=11000.0,
+            max_price=12000.0,
+            modal_price=11800.0,
+            observation_date=date(2026, 9, 17),
+            source="data.gov.in"
+        ))
+
+        # Seed Brinjal in Maharashtra (for India-wide fallback test)
+        db.add(MarketObservation(
+            state="Maharashtra",
+            district="Pune",
+            market="Pune APMC",
+            commodity="Brinjal",
+            variety="FAQ",
+            grade="FAQ",
+            min_price=1600.0,
+            max_price=2000.0,
+            modal_price=1800.0,
+            observation_date=today,
+            source="data.gov.in"
+        ))
+
+        # Seed Maize in Maharashtra (4 distinct markets so total_nationwide == 4)
+        for mkt_name in ["Pune APMC", "Nashik APMC", "Solapur APMC", "Nagpur APMC"]:
+            db.add(MarketObservation(
+                state="Maharashtra",
+                district="Pune",
+                market=mkt_name,
+                commodity="Maize",
+                variety="Yellow",
+                grade="FAQ",
+                min_price=2000.0,
+                max_price=2200.0,
+                modal_price=2100.0,
+                observation_date=today,
+                source="data.gov.in"
+            ))
+
+        db.commit()
+    finally:
+        db.close()
+
+
 # 1. Current commodity success
 def test_current_commodity_success():
     resp = test_client.get("/api/market/current", params={"commodity": "Paddy(Common)"})
