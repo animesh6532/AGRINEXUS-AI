@@ -286,6 +286,62 @@ def test_area_unit_conversions():
     assert farm_ha["total_area_m2"] == pytest.approx(20000.0, rel=1e-3)
 
 
+def test_location_separation_and_data_quality_consistency():
+    headers = register_headers(client, "loc_sep_user")
+
+    # Initial dashboard with minimal default profile -> low completeness, no fake fields
+    dash_empty = client.get("/api/v1/farmer/dashboard", headers=headers).json()
+    assert dash_empty["fields_count"] == 0
+    assert dash_empty["active_crops_count"] == 0
+    assert dash_empty["today_status"]["water_summary"] == "No active crops registered"
+    assert dash_empty["data_quality"]["soil_availability"] == "Unavailable (No fields registered)"
+    assert dash_empty["data_quality"]["profile_completeness_pct"] < 50.0
+
+    # Update profile with real name + registered farmer address
+    client.put(
+        "/api/v1/farmer/profile",
+        json={
+            "full_name": "Santanu Maity",
+            "phone": "+919876543210",
+            "location": "Sahid Matangini, Purba Medinipur, West Bengal",
+        },
+        headers=headers,
+    )
+
+    # Create a saved farm in Purba Medinipur
+    farm = client.post(
+        "/api/v1/farmer/farms",
+        json={
+            "farm_name": "Purba Medinipur Farm",
+            "location_name": "Sahid Matangini, Purba Medinipur",
+            "latitude": 22.34,
+            "longitude": 87.86,
+            "area_value": 2.5,
+            "area_unit": "acre",
+        },
+        headers=headers,
+    ).json()
+
+    # Fetch dashboard with a different selected location override (Barasat)
+    dash_override = client.get(
+        "/api/v1/farmer/dashboard",
+        params={"lat": 22.72, "lon": 88.48, "display_name": "Barasat, North 24 Parganas, West Bengal", "farm_id": farm["id"]},
+        headers=headers,
+    ).json()
+
+    # Dashboard override uses Barasat for telemetry without overwriting DB farm or registered farmer address
+    assert dash_override["location"]["display_name"] == "Barasat, North 24 Parganas, West Bengal"
+    assert dash_override["location"]["source"] == "SELECTED_FARM_OVERRIDE"
+    assert dash_override["farmer"]["location"] == "Sahid Matangini, Purba Medinipur, West Bengal"
+    assert dash_override["farmer"]["farms"][0]["location_name"] == "Sahid Matangini, Purba Medinipur"
+
+    # Fetching without override restores canonical saved farm location
+    dash_canonical = client.get("/api/v1/farmer/dashboard", headers=headers).json()
+    assert dash_canonical["location"]["display_name"] == "Sahid Matangini, Purba Medinipur"
+    assert dash_canonical["location"]["source"] == "FARM_RECORD"
+    assert dash_canonical["data_quality"]["profile_completeness_pct"] > dash_empty["data_quality"]["profile_completeness_pct"]
+
+
 def test_canonical_summary_and_multi_farm_switching():
     headers = register_headers(client, "multi_farm_user")
 

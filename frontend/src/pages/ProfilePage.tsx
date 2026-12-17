@@ -1,13 +1,10 @@
 import React, { useState } from 'react';
 import {
-  Activity,
   Layers,
   Sprout,
   Database,
   ShieldAlert,
   MapPin,
-  RefreshCw,
-  AlertTriangle,
   CloudSun,
   Droplets,
   Bug,
@@ -16,24 +13,15 @@ import {
   Plus,
   Trash2,
   Edit3,
-  ExternalLink,
-  ChevronRight,
   ArrowRight,
   Bot,
   Sparkles,
   MessageSquare,
-  HelpCircle,
   FlaskConical,
-  Stethoscope,
   Bell,
-  Sliders,
   Camera,
-  CheckCircle2,
-  FileText,
   X,
-  Compass,
-  Save,
-  Check,
+  LocateFixed,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { GlassCard } from '../components/ui/GlassCard';
@@ -46,7 +34,6 @@ import { useAuth } from '../context/AuthContext';
 import { useLocationContext } from '../context/LocationContext';
 import { useFarmerProfile } from '../context/FarmerProfileContext';
 import { useFarmAICopilot } from '../context/FarmAICopilotContext';
-import { LocationMapPreview } from '../components/location/LocationMapPreview';
 import { FieldMapEditor } from '../components/location/FieldMapEditor';
 import { RiskOpportunityCenter } from '../components/intelligence/RiskOpportunityCenter';
 import { PersonalizedActionPlan } from '../components/intelligence/PersonalizedActionPlan';
@@ -55,13 +42,23 @@ import { NotificationPreferencesModal } from '../components/settings/Notificatio
 import { EditProfileModal, languageLabels } from '../components/settings/EditProfileModal';
 import { FarmSelectorModal } from '../components/location/FarmSelectorModal';
 import { api } from '../services/api';
+import { locationService } from '../services/location';
 
 
 export const ProfilePage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { openAssistant, sendMessage } = useFarmAICopilot();
-  const { openPicker } = useLocationContext();
+  const {
+    selectedFarmLocation,
+    currentDeviceLocation,
+    lastKnownDeviceLocation,
+    deviceLocationStatus,
+    deviceLocationError,
+    isLocatingDevice,
+    detectCurrentDeviceLocation,
+    openPicker,
+  } = useLocationContext();
   const {
     farmer,
     farms,
@@ -137,8 +134,6 @@ export const ProfilePage: React.FC = () => {
     sendMessage(prompt);
   };
 
-  const farmerName = farmer?.full_name || user?.name || 'Farmer';
-
   const handleObservationImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -177,15 +172,69 @@ export const ProfilePage: React.FC = () => {
       setObsImageFile(null);
       setObsImagePreview(null);
       setObsAiResult(null);
-    } catch (err: any) {
+    } catch {
       setObsError('Could not save observation. Check the field and crop.');
     }
   };
 
-  const owner = farms.find(f => f.id === editingField?.farm_id) ?? selectedFarm ?? farms[0];
+  const selectedFarmDisplayName =
+    selectedFarmLocation?.displayName ||
+    selectedFarm?.location_name ||
+    farms[0]?.location_name ||
+    (dashboardData?.location?.display_name && dashboardData.location.display_name !== 'Not Configured'
+      ? dashboardData.location.display_name
+      : null) ||
+    'No farm location selected';
+
+  const hasSoilLabData = fields.some((f) => f.soil_test_available);
+  const resolvedActions = dashboardData?.actions || dashboardData?.action_plan?.actions || [];
+  const resolvedRisks =
+    dashboardData?.risks ||
+    dashboardData?.risks_and_opportunities?.risks ||
+    dashboardData?.risk_opportunity?.risks ||
+    [];
+  const resolvedOpportunities =
+    dashboardData?.opportunities ||
+    dashboardData?.risks_and_opportunities?.opportunities ||
+    dashboardData?.risk_opportunity?.opportunities ||
+    [];
+  const resolvedImpactMatrix =
+    dashboardData?.impact_matrix ||
+    dashboardData?.risk_opportunity?.impact_matrix ||
+    [];
+  const resolvedAlerts = dashboardData?.alerts || dashboardData?.dispatched_alerts || [];
+
+  const farmerName = farmer?.full_name || user?.name || 'Farmer';
+  const owner = farms.find((f) => f.id === editingField?.farm_id) ?? selectedFarm ?? farms[0];
   const reports = ['overview', 'soil', 'water', 'risks', 'actions', 'alerts'] as const;
   const [notice, setNotice] = useState('');
   const [obsError, setObsError] = useState('');
+
+  // Genuine initial loading state only (never replace page on background refreshes)
+  if (isLoading && !dashboardData && !farmer) {
+    return (
+      <div className="space-y-6">
+        <div className="flex items-center gap-4">
+          <Skeleton className="size-14 rounded-full" />
+          <div className="space-y-2">
+            <Skeleton className="h-6 w-48" />
+            <Skeleton className="h-4 w-36" />
+          </div>
+        </div>
+        <div className="grid items-start gap-5 lg:grid-cols-[1.35fr_1fr]">
+          <GlassCard variant="solid" className="p-6 space-y-4">
+            <Skeleton className="h-5 w-36" />
+            <Skeleton className="h-24 w-full" />
+          </GlassCard>
+          <GlassCard variant="solid" className="p-6 space-y-4">
+            <Skeleton className="h-5 w-28" />
+            <Skeleton className="h-24 w-full" />
+          </GlassCard>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 text-[#142d1c]">
       <header className="flex flex-wrap items-center gap-4">
@@ -228,9 +277,60 @@ export const ProfilePage: React.FC = () => {
                   <dd className="mt-1 break-words font-medium">{value || 'Not set'}</dd>
                 </div>)}
               </dl>}
-            <div className="mt-7 flex flex-wrap gap-5 border-t pt-5 text-sm font-semibold text-[#29613a]">
+            <div className="mt-6 grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-[#dfe6dc] bg-[#f8faf6] p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#536056] flex items-center gap-1.5">
+                    <LocateFixed className={`w-3.5 h-3.5 ${currentDeviceLocation ? 'text-emerald-600' : 'text-amber-600'}`} />
+                    {currentDeviceLocation
+                      ? 'Current device location'
+                      : lastKnownDeviceLocation
+                      ? 'Last known device location'
+                      : 'Current device location'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => detectCurrentDeviceLocation({ forceFresh: true })}
+                    disabled={isLocatingDevice}
+                    title={deviceLocationError || 'Verify current physical device location'}
+                    className="text-xs font-semibold text-[#29613a] hover:underline disabled:opacity-50"
+                  >
+                    {isLocatingDevice ? 'Detecting...' : currentDeviceLocation ? 'Re-detect' : 'Detect GPS'}
+                  </button>
+                </div>
+                <p className="text-sm font-medium break-words">
+                  {isLocatingDevice
+                    ? 'Detecting device location...'
+                    : currentDeviceLocation
+                    ? currentDeviceLocation.displayName
+                    : lastKnownDeviceLocation
+                    ? `Last known: ${lastKnownDeviceLocation.displayName}`
+                    : deviceLocationStatus === 'denied'
+                    ? 'Permission blocked'
+                    : 'Not verified'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#dfe6dc] bg-[#f8faf6] p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#536056] flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-[#29613a]" />
+                    Selected farm location
+                  </span>
+                  <button type="button" onClick={openPicker} className="text-xs font-semibold text-[#29613a] hover:underline">
+                    Change
+                  </button>
+                </div>
+                <p className="text-sm font-medium break-words">{selectedFarmDisplayName}</p>
+              </div>
+            </div>
+            <div className="mt-7 flex flex-wrap items-center gap-5 border-t pt-5 text-sm font-semibold text-[#29613a]">
               <button onClick={() => setShowNotifModal(true)}>Notification preferences</button>
               <button onClick={openPicker}>Weather location</button>
+              {dashboardData?.data_quality && (
+                <span className="ml-auto text-xs font-mono text-[#536056]">
+                  Profile Data Quality: {dashboardData.data_quality.profile_completeness_pct ?? 0}%
+                </span>
+              )}
             </div>
           </section>
           <section className="space-y-5 rounded-2xl border border-[#dfe6dc] bg-[#f4f8ee] p-5 sm:p-7">
@@ -259,10 +359,12 @@ export const ProfilePage: React.FC = () => {
             <GlassCard variant="solid" className="p-5 space-y-2 border-l-4 border-l-sky-500">
               <div className="flex justify-between items-center text-xs text-[#536056] font-bold">
                 <span className="flex items-center gap-1.5"><CloudSun className="w-4 h-4 text-sky-500" /> WEATHER</span>
-                <Badge variant="info">LIVE</Badge>
+                <Badge variant={dashboardData?.data_quality?.weather_freshness?.includes('Fresh') ? 'info' : 'neutral'}>
+                  {dashboardData?.data_quality?.weather_freshness?.includes('Fresh') ? 'LIVE' : 'UNAVAILABLE'}
+                </Badge>
               </div>
               <p className="text-lg font-extrabold text-[#0B1C10] font-editorial">
-                {dashboardData?.today_status.weather_summary || 'Weather telemetry unavailable'}
+                {dashboardData?.today_status?.weather_summary || 'Weather telemetry unavailable'}
               </p>
               <p className="text-[11px] text-[#536056]">Open-Meteo validated telemetry</p>
             </GlassCard>
@@ -270,12 +372,12 @@ export const ProfilePage: React.FC = () => {
             <GlassCard variant="solid" className="p-5 space-y-2 border-l-4 border-l-emerald-500">
               <div className="flex justify-between items-center text-xs text-[#536056] font-bold">
                 <span className="flex items-center gap-1.5"><Database className="w-4 h-4 text-emerald-500" /> SOIL STATUS</span>
-                <Badge variant={dashboardData?.today_status.soil_summary?.includes('recorded') ? 'success' : 'neutral'}>
-                  {dashboardData?.today_status.soil_summary?.includes('recorded') ? 'TESTED' : 'UNTESTED'}
+                <Badge variant={hasSoilLabData ? 'success' : 'warning'}>
+                  {hasSoilLabData ? 'TESTED' : fields.length > 0 ? 'LAB NEEDED' : 'NO FIELDS'}
                 </Badge>
               </div>
               <p className="text-lg font-extrabold text-[#0B1C10] font-editorial">
-                {dashboardData?.today_status.soil_summary || 'No measured soil test available'}
+                {dashboardData?.today_status?.soil_summary || 'No measured soil test available'}
               </p>
               <p className="text-[11px] text-[#536056]">Field soil telemetry provenance</p>
             </GlassCard>
@@ -288,7 +390,7 @@ export const ProfilePage: React.FC = () => {
                 </Badge>
               </div>
               <p className="text-lg font-extrabold text-[#0B1C10] font-editorial">
-                {dashboardData?.today_status.water_summary || 'No active crop fields'}
+                {dashboardData?.today_status?.water_summary || 'No active crops registered'}
               </p>
               <p className="text-[11px] text-[#536056]">SWC & ET0 irrigation requirement</p>
             </GlassCard>
@@ -296,10 +398,12 @@ export const ProfilePage: React.FC = () => {
             <GlassCard variant="solid" className="p-5 space-y-2 border-l-4 border-l-amber-500">
               <div className="flex justify-between items-center text-xs text-[#536056] font-bold">
                 <span className="flex items-center gap-1.5"><TrendingUp className="w-4 h-4 text-amber-500" /> MARKET WATCH</span>
-                <Badge variant="primary">LIVE</Badge>
+                <Badge variant={activeCrops.length > 0 ? 'primary' : 'neutral'}>
+                  {activeCrops.length > 0 ? 'ACTIVE' : 'IDLE'}
+                </Badge>
               </div>
               <p className="text-lg font-extrabold text-[#0B1C10] font-editorial">
-                {dashboardData?.today_status.market_summary || 'No active crops registered'}
+                {dashboardData?.today_status?.market_summary || 'No active crops registered'}
               </p>
               <p className="text-[11px] text-[#536056]">AGMARKNET live prices</p>
             </GlassCard>
@@ -517,7 +621,7 @@ export const ProfilePage: React.FC = () => {
           {/* Quick Action Plan Summary */}
           {dashboardData && (
             <PersonalizedActionPlan
-              actions={dashboardData.actions || dashboardData.action_plan?.actions || []}
+              actions={resolvedActions}
               onCompleteAction={async (actionId: string, status: string) => {
                 await completeAction(actionId, status);
               }}
@@ -527,9 +631,9 @@ export const ProfilePage: React.FC = () => {
           {/* Quick Risk & Opportunity Summary */}
           {dashboardData && (
             <RiskOpportunityCenter
-              risks={dashboardData.risks || dashboardData.risk_opportunity?.risks || []}
-              opportunities={dashboardData.opportunities || dashboardData.risk_opportunity?.opportunities || []}
-              impactMatrix={dashboardData.impact_matrix || dashboardData.risk_opportunity?.impact_matrix || []}
+              risks={resolvedRisks}
+              opportunities={resolvedOpportunities}
+              impactMatrix={resolvedImpactMatrix}
             />
           )}
 
@@ -953,13 +1057,15 @@ export const ProfilePage: React.FC = () => {
                 </button>
               </div>
 
-              {dashboardData?.alerts && dashboardData.alerts.length > 0 ? (
+              {resolvedAlerts.length > 0 ? (
                 <div className="space-y-3">
-                  {dashboardData.alerts.map((alert) => (
+                  {resolvedAlerts.map((alert: any) => {
+                    const alertPriority = alert.priority || alert.severity || 'Info';
+                    return (
                     <div key={alert.id} className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs space-y-2">
                       <div className="flex items-center justify-between font-bold text-amber-950">
                         <span>{alert.title}</span>
-                        <Badge variant={alert.priority === 'High' ? 'danger' : 'warning'}>{alert.priority}</Badge>
+                        <Badge variant={alertPriority.toLowerCase() === 'high' || alertPriority.toLowerCase() === 'critical' ? 'danger' : 'warning'}>{alertPriority}</Badge>
                       </div>
                       <p className="text-amber-900/90">{alert.description}</p>
                       <div className="pt-2 border-t border-amber-500/20 flex flex-wrap items-center justify-between gap-2">
@@ -983,7 +1089,8 @@ export const ProfilePage: React.FC = () => {
                         </button>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="p-4 rounded-2xl bg-[#EEF3E8] border border-[#E2E7DA] text-xs text-[#2F6B3C] font-semibold text-center">
@@ -1113,9 +1220,18 @@ export const ProfilePage: React.FC = () => {
                       >
                         Map New Field
                       </Button>
-                      <button className="text-sm font-semibold text-green-800" onClick={() => { setEditingFarm(farm); setShowFarmModal(true); }}>Edit farm</button>
                       <button
-                        onClick={() => window.confirm("Delete this farm and its fields, crops and observations?") && deleteFarm(farm.id)}
+                        onClick={() => {
+                          setEditingFarm(farm);
+                          setShowFarmModal(true);
+                        }}
+                        className="p-2 rounded-xl text-[#2F6B3C] hover:bg-[#EEF3E8] transition-colors"
+                        title="Edit Farm"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => window.confirm('Delete this farm and its fields, crops and observations?') && deleteFarm(farm.id)}
                         className="p-2 rounded-xl text-rose-600 hover:bg-rose-50 transition-colors"
                         title="Delete Farm"
                       >
@@ -1422,16 +1538,16 @@ export const ProfilePage: React.FC = () => {
       {/* TAB 6: RISKS & OPPORTUNITIES */}
       {activeTab === 'risks' && dashboardData && (
         <RiskOpportunityCenter
-          risks={dashboardData.risks || dashboardData.risk_opportunity?.risks || []}
-          opportunities={dashboardData.opportunities || dashboardData.risk_opportunity?.opportunities || []}
-          impactMatrix={dashboardData.impact_matrix || dashboardData.risk_opportunity?.impact_matrix || []}
+          risks={resolvedRisks}
+          opportunities={resolvedOpportunities}
+          impactMatrix={resolvedImpactMatrix}
         />
       )}
 
       {/* TAB 7: ACTION PLAN */}
       {activeTab === 'actions' && dashboardData && (
         <PersonalizedActionPlan
-          actions={dashboardData.actions || dashboardData.action_plan?.actions || []}
+          actions={resolvedActions}
           onCompleteAction={async (actionId: string, status: string) => {
             await completeAction(actionId, status);
           }}
@@ -1459,17 +1575,18 @@ export const ProfilePage: React.FC = () => {
           </div>
 
           <SmartAlertCenter
-            alerts={dashboardData?.dispatched_alerts || []}
+            alerts={resolvedAlerts}
             preferences={dashboardData?.notification_preferences}
             onOpenPreferences={() => setShowNotifModal(true)}
           />
         </div>
       )}
 
-      {/* TAB 9: FARM SETTINGS & CANONICAL PROFILE */}
+      {/* MODAL 1: FARM CREATE / EDIT */}
       {showFarmModal && (
         <FarmModal
           farm={editingFarm}
+          defaultLocation={selectedFarmLocation}
           onSave={async (data) => {
             if (!await saveFarm(data)) throw new Error('Check the farm details and try again.');
             setShowFarmModal(false);
@@ -1500,11 +1617,11 @@ export const ProfilePage: React.FC = () => {
             </div>
 
             <FieldMapEditor
-              initialFieldName={editingField?.field_name || ''}
+              initialFieldName={editingField?.field_name || editingField?.name || ''}
               initialAreaValue={editingField?.area_value || editingField?.area_acres || 1.0}
               initialAreaUnit={editingField?.area_unit || 'acre'}
-              initialLat={editingField?.centroid_lat ?? editingField?.latitude ?? owner.latitude}
-              initialLng={editingField?.centroid_lng ?? editingField?.longitude ?? owner.longitude}
+              initialLat={editingField?.centroid_lat ?? editingField?.latitude ?? owner.latitude ?? selectedFarmLocation?.latitude}
+              initialLng={editingField?.centroid_lng ?? editingField?.longitude ?? owner.longitude ?? selectedFarmLocation?.longitude}
               initialBoundary={editingField?.boundary_geojson || null}
               farmId={owner.id}
               onSave={async (fieldData: any) => {
@@ -1694,33 +1811,89 @@ export const ProfilePage: React.FC = () => {
 // Helper FarmModal Component
 const FarmModal: React.FC<{
   farm?: any;
+  defaultLocation?: { latitude: number; longitude: number; displayName: string } | null;
   onSave: (data: any) => Promise<void>;
   onClose: () => void;
-}> = ({ farm, onSave, onClose }) => {
-  const { location } = useLocationContext();
-  const [lat, setLat] = useState(String(farm?.latitude ?? ''));
-  const [lng, setLng] = useState(String(farm?.longitude ?? ''));
+}> = ({ farm, defaultLocation, onSave, onClose }) => {
+  const { selectedFarmLocation } = useLocationContext();
   const [name, setName] = useState(farm?.farm_name || '');
-  const [locationName, setLocationName] = useState(farm?.location_name || '');
+  const [locationName, setLocationName] = useState(farm?.location_name || defaultLocation?.displayName || '');
+  const [latitude, setLatitude] = useState<string>(
+    farm?.latitude !== undefined ? String(farm.latitude) : defaultLocation?.latitude !== undefined ? String(defaultLocation.latitude) : ''
+  );
+  const [longitude, setLongitude] = useState<string>(
+    farm?.longitude !== undefined ? String(farm.longitude) : defaultLocation?.longitude !== undefined ? String(defaultLocation.longitude) : ''
+  );
   const [areaVal, setAreaVal] = useState(farm?.area_value || '');
   const [areaUnit, setAreaUnit] = useState(farm?.area_unit || 'acre');
-  const [failure, setFailure] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<any[]>([]);
+
+  const handleLocationInput = async (val: string) => {
+    setLocationName(val);
+    if (val.trim().length >= 3) {
+      try {
+        const res = await locationService.searchLocations(val);
+        setSuggestions(res.slice(0, 4));
+      } catch {
+        setSuggestions([]);
+      }
+    } else {
+      setSuggestions([]);
+    }
+  };
+
+  const handlePickSuggestion = async (item: any) => {
+    setSuggestions([]);
+    try {
+      const full = await locationService.retrieveLocation(item);
+      setLocationName(full.displayName);
+      setLatitude(String(full.latitude));
+      setLongitude(String(full.longitude));
+    } catch {
+      setLocationName(item.displayName);
+      if (typeof item.latitude === 'number' && typeof item.longitude === 'number') {
+        setLatitude(String(item.latitude));
+        setLongitude(String(item.longitude));
+      }
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     setIsSubmitting(true);
     try {
+      let latNum = parseFloat(latitude);
+      let lonNum = parseFloat(longitude);
+
+      if ((Number.isNaN(latNum) || Number.isNaN(lonNum)) && locationName.trim().length >= 2) {
+        const matches = await locationService.searchLocations(locationName.trim());
+        if (matches.length > 0) {
+          const resolved = await locationService.retrieveLocation(matches[0]);
+          latNum = resolved.latitude;
+          lonNum = resolved.longitude;
+        }
+      }
+
+      if (Number.isNaN(latNum) || Number.isNaN(lonNum)) {
+        setFormError('Please select a farm location from search suggestions or enter valid coordinates.');
+        setIsSubmitting(false);
+        return;
+      }
+
       await onSave({
         id: farm?.id,
         farm_name: name.trim(),
-        latitude: Number(lat), longitude: Number(lng),
-        location_name: locationName,
+        location_name: locationName.trim(),
+        latitude: latNum,
+        longitude: lonNum,
         area_value: Number(areaVal) || 0,
         area_unit: areaUnit,
       });
-    } catch (err) {
-      setFailure(err instanceof Error ? err.message : 'Unable to save changes.');
+    } catch (err: any) {
+      setFormError(err?.message || 'Unable to save changes.');
     } finally {
       setIsSubmitting(false);
     }
@@ -1738,16 +1911,54 @@ const FarmModal: React.FC<{
           </button>
         </div>
 
-        {failure && <p role="alert" className="text-sm text-red-700">{failure}</p>}
+        {formError && (
+          <p role="alert" className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-800 text-xs font-semibold">
+            {formError}
+          </p>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input label="Farm Name" value={name} onChange={(e) => setName(e.target.value)} required placeholder="e.g. Green Valley Farm" />
-          <Input label="Location Name" value={locationName} onChange={(e) => setLocationName(e.target.value)} placeholder="e.g. Barasat, North 24 Parganas" />
+          <div className="relative">
+            <Input
+              label="Farm Location Name"
+              value={locationName}
+              onChange={(e) => handleLocationInput(e.target.value)}
+              required
+              placeholder="e.g. Sahid Matangini, Purba Medinipur"
+            />
+            {suggestions.length > 0 && (
+              <div className="absolute left-0 right-0 mt-1 bg-white border border-[#E2E7DA] rounded-xl shadow-lg z-20 max-h-44 overflow-y-auto">
+                {suggestions.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => handlePickSuggestion(s)}
+                    className="w-full text-left px-3 py-2 text-xs hover:bg-[#EEF3E8] border-b border-[#E2E7DA]/50 last:border-b-0"
+                  >
+                    <span className="font-bold text-[#0B1C10] block">{s.primaryName}</span>
+                    {s.secondaryName && <span className="text-[11px] text-[#536056]">{s.secondaryName}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Latitude" type="number" min={-90} max={90} step="any" required value={lat} onChange={e => setLat(e.target.value)} />
-            <Input label="Longitude" type="number" min={-180} max={180} step="any" required value={lng} onChange={e => setLng(e.target.value)} />
-            {location && <button type="button" className="col-span-2 text-left text-sm font-semibold text-green-800" onClick={() => {
-              setLat(String(location.latitude)); setLng(String(location.longitude)); setLocationName(location.displayName || '');
-            }}>Use selected location ({location.displayName || 'map'})</button>}
+            <Input label="Latitude" type="number" min={-90} max={90} step="any" required value={latitude} onChange={(e) => setLatitude(e.target.value)} placeholder="22.5726" />
+            <Input label="Longitude" type="number" min={-180} max={180} step="any" required value={longitude} onChange={(e) => setLongitude(e.target.value)} placeholder="88.3639" />
+            {selectedFarmLocation && (
+              <button
+                type="button"
+                className="col-span-2 text-left text-sm font-semibold text-green-800"
+                onClick={() => {
+                  setLatitude(String(selectedFarmLocation.latitude));
+                  setLongitude(String(selectedFarmLocation.longitude));
+                  setLocationName(selectedFarmLocation.displayName || '');
+                }}
+              >
+                Use selected location ({selectedFarmLocation.displayName || 'map'})
+              </button>
+            )}
             <Input min="0.000001" label="Total Area" type="number" step="any" value={areaVal} onChange={(e) => setAreaVal(e.target.value)} required placeholder="5.0" />
             <Select label="Unit" value={areaUnit} onChange={(e) => setAreaUnit(e.target.value)} options={[
               { value: 'acre', label: 'Acres' },

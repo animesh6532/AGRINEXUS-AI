@@ -72,7 +72,7 @@ def create_tables():
             ],
         }
 
-        with engine.connect() as conn:
+        with engine.begin() as conn:
             for tname, missing_cols in table_column_map.items():
                 if tname in table_names:
                     existing_cols = {c["name"] for c in inspector.get_columns(tname)}
@@ -98,7 +98,6 @@ def create_tables():
                     WHEN EXISTS (SELECT 1 FROM farmer_profiles WHERE user_id = OLD.id)
                     BEGIN SELECT RAISE(ABORT, 'Remove dependent profile first'); END
                 """))
-            conn.commit()
 
         logger.info("Database connection verified and schema auto-migration completed successfully")
     except Exception as e:

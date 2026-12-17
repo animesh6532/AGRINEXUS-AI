@@ -1,34 +1,145 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { UserLocation, LocationPermissionState, LocationSearchResult } from '../types/location';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import {
+  UserLocation,
+  LocationPermissionState,
+  LocationSearchResult,
+  DeviceLocationStatus,
+} from '../types/location';
 import { locationService } from '../services/location';
 
-
-
+const UNSCOPED_LEGACY_STORAGE_KEY = 'agrinexus.location.v1';
 
 function isValidUserLocation(obj: any): obj is UserLocation {
   if (!obj || typeof obj !== 'object') return false;
-  if (typeof obj.latitude !== 'number' || isNaN(obj.latitude) || obj.latitude < -90 || obj.latitude > 90) return false;
-  if (typeof obj.longitude !== 'number' || isNaN(obj.longitude) || obj.longitude < -180 || obj.longitude > 180) return false;
+  if (typeof obj.latitude !== 'number' || Number.isNaN(obj.latitude) || obj.latitude < -90 || obj.latitude > 90) {
+    return false;
+  }
+  if (typeof obj.longitude !== 'number' || Number.isNaN(obj.longitude) || obj.longitude < -180 || obj.longitude > 180) {
+    return false;
+  }
   if (!obj.displayName || typeof obj.displayName !== 'string' || obj.displayName.trim() === '') return false;
-  
-  // Section 27: Never restore a fake location like "Punjab, India" without valid real coordinates
+
   if (obj.displayName.toLowerCase().includes('punjab, india') && (obj.latitude === 0 || obj.longitude === 0)) {
     return false;
   }
   return true;
 }
 
+function readStoredLocation(key: string): UserLocation | null {
+  try {
+    const saved = localStorage.getItem(key);
+    if (!saved) return null;
+    const parsed = JSON.parse(saved);
+    if (isValidUserLocation(parsed)) {
+      return parsed;
+    }
+    localStorage.removeItem(key);
+  } catch {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Ignore storage cleanup error
+    }
+  }
+  return null;
+}
+
+function migrateLegacyKey(
+  legacyKey: string,
+  farmStorageKey: string,
+  lastKnownDeviceKey: string,
+  currentFarm: UserLocation | null,
+  currentLastKnown: UserLocation | null
+): { farmLocation: UserLocation | null; lastKnownDevice: UserLocation | null } {
+  let farmLocation = currentFarm;
+  let lastKnownDevice = currentLastKnown;
+  try {
+    const legacyRaw = localStorage.getItem(legacyKey);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw);
+      if (isValidUserLocation(legacy)) {
+        if (legacy.source === 'device') {
+          if (!lastKnownDevice) {
+            lastKnownDevice = legacy;
+            localStorage.setItem(lastKnownDeviceKey, JSON.stringify(legacy));
+          }
+        } else if (!farmLocation) {
+          farmLocation = legacy;
+          localStorage.setItem(farmStorageKey, JSON.stringify(legacy));
+        }
+      }
+      localStorage.removeItem(legacyKey);
+    }
+  } catch {
+    try {
+      localStorage.removeItem(legacyKey);
+    } catch {
+      // Ignore
+    }
+  }
+  return { farmLocation, lastKnownDevice };
+}
+
+function loadInitialLocations(
+  farmStorageKey: string,
+  lastKnownDeviceKey: string,
+  scopedLegacyKey: string
+): {
+  farmLocation: UserLocation | null;
+  lastKnownDevice: UserLocation | null;
+} {
+  let farmLocation = readStoredLocation(farmStorageKey);
+  let lastKnownDevice = readStoredLocation(lastKnownDeviceKey);
+
+  // One-time clean migration from legacy single-key storage.
+  // Old GPS readings ('device') are moved strictly to lastKnownDeviceLocation so
+  // an outdated device fix (e.g. from another city) is never treated as current or farm address.
+  ({ farmLocation, lastKnownDevice } = migrateLegacyKey(
+    scopedLegacyKey,
+    farmStorageKey,
+    lastKnownDeviceKey,
+    farmLocation,
+    lastKnownDevice
+  ));
+  ({ farmLocation, lastKnownDevice } = migrateLegacyKey(
+    UNSCOPED_LEGACY_STORAGE_KEY,
+    farmStorageKey,
+    lastKnownDeviceKey,
+    farmLocation,
+    lastKnownDevice
+  ));
+
+  return { farmLocation, lastKnownDevice };
+}
+
+interface RequestCurrentLocationOptions {
+  applyToPending?: boolean;
+  forceFresh?: boolean;
+}
+
 interface LocationContextType {
+  /** Backward-compatible alias for selectedFarmLocation */
   location: UserLocation | null;
+  /** Explicitly selected Farm / Field Location (persisted independently from device GPS) */
+  selectedFarmLocation: UserLocation | null;
+  /** Live device geolocation verified during this session via navigator.geolocation */
+  currentDeviceLocation: UserLocation | null;
+  /** Previously verified device geolocation (shown ONLY as Last Known when live GPS unavailable) */
+  lastKnownDeviceLocation: UserLocation | null;
+  deviceLocationStatus: DeviceLocationStatus;
+  deviceLocationError: string | null;
+
   pendingLocation: UserLocation | null;
   permissionState: LocationPermissionState;
   isLoading: boolean;
+  isLocatingDevice: boolean;
   error: string | null;
   hasLocation: boolean;
   recentLocations: UserLocation[];
   isPickerOpen: boolean;
 
-  requestCurrentLocation: () => Promise<UserLocation | null>;
+  requestCurrentLocation: (options?: RequestCurrentLocationOptions) => Promise<UserLocation | null>;
+  detectCurrentDeviceLocation: (options?: { forceFresh?: boolean }) => Promise<UserLocation | null>;
   searchLocations: (query: string, signal?: AbortSignal) => Promise<LocationSearchResult[]>;
   selectSearchResult: (result: LocationSearchResult) => Promise<UserLocation | null>;
   selectMapLocation: (latitude: number, longitude: number) => Promise<UserLocation | null>;
@@ -43,30 +154,35 @@ interface LocationContextType {
 
 const LocationContext = createContext<LocationContextType | undefined>(undefined);
 
-export const LocationProvider: React.FC<{ children: React.ReactNode; account: string }> = ({ children, account }) => {
-  const STORAGE_KEY = 'agrinexus.location.v1.' + account;
+export const LocationProvider: React.FC<{ children: React.ReactNode; account?: string }> = ({
+  children,
+  account = 'guest',
+}) => {
+  const LEGACY_STORAGE_KEY = 'agrinexus.location.v1.' + account;
+  const FARM_STORAGE_KEY = 'agrinexus.farm_location.v1.' + account;
+  const LAST_KNOWN_DEVICE_KEY = 'agrinexus.last_known_device_location.v1.' + account;
   const RECENT_KEY = 'agrinexus.recent_locations.v1.' + account;
-  // Saved Location (Single Source of Truth)
-  const [location, setLocation] = useState<UserLocation | null>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (isValidUserLocation(parsed)) {
-          return parsed;
-        }
-      }
-    } catch {
-      // Ignore invalid JSON
-    }
-    // Clean up malformed or legacy fake locations from storage
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore
-    }
-    return null;
-  });
+
+  const initialRef = useRef<{ farmLocation: UserLocation | null; lastKnownDevice: UserLocation | null } | null>(null);
+  if (initialRef.current === null) {
+    initialRef.current = loadInitialLocations(FARM_STORAGE_KEY, LAST_KNOWN_DEVICE_KEY, LEGACY_STORAGE_KEY);
+  }
+
+  // 1. Selected Farm / Field Location (never overwritten silently by device GPS)
+  const [selectedFarmLocation, setSelectedFarmLocation] = useState<UserLocation | null>(
+    initialRef.current.farmLocation
+  );
+
+  // 2. Current Device Location (session-verified via navigator.geolocation only)
+  const [currentDeviceLocation, setCurrentDeviceLocation] = useState<UserLocation | null>(null);
+
+  // 3. Last Known Device Location (persisted fallback, never labeled as current)
+  const [lastKnownDeviceLocation, setLastKnownDeviceLocation] = useState<UserLocation | null>(
+    initialRef.current.lastKnownDevice
+  );
+
+  const [deviceLocationStatus, setDeviceLocationStatus] = useState<DeviceLocationStatus>('idle');
+  const [deviceLocationError, setDeviceLocationError] = useState<string | null>(null);
 
   // Pending Location (Selected inside LocationPicker modal before confirmation)
   const [pendingLocation, setPendingLocation] = useState<UserLocation | null>(null);
@@ -86,30 +202,205 @@ export const LocationProvider: React.FC<{ children: React.ReactNode; account: st
     return [];
   });
 
-  const [permissionState, setPermissionState] = useState<LocationPermissionState>('prompt');
+  const [permissionState, setPermissionState] = useState<LocationPermissionState>(() => {
+    if (typeof window === 'undefined' || !navigator?.geolocation) return 'unsupported';
+    return 'prompt';
+  });
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isLocatingDevice, setIsLocatingDevice] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [isPickerOpen, setIsPickerOpen] = useState<boolean>(false);
 
-  // Requirement 5: Request sequence counter to guard against out-of-order async race conditions
-  const requestSeqRef = React.useRef<number>(0);
-
-  // Synchronize browser permission state if supported
+  const geoInFlightRef = useRef<Promise<UserLocation | null> | null>(null);
+  const autoGeoCheckedRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+  // Request sequence counter to guard against out-of-order async race conditions in picker lookups
+  const requestSeqRef = useRef<number>(0);
   useEffect(() => {
-    if (typeof window !== 'undefined' && navigator?.permissions?.query) {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // Request device current location via browser Geolocation API (deduplicated)
+  const requestCurrentLocation = useCallback(
+    async (options: RequestCurrentLocationOptions = { applyToPending: true, forceFresh: true }): Promise<UserLocation | null> => {
+      if (geoInFlightRef.current) {
+        return geoInFlightRef.current;
+      }
+
+      const applyToPending = options.applyToPending ?? true;
+      const forceFresh = options.forceFresh ?? true;
+
+      if (typeof window === 'undefined' || !navigator?.geolocation) {
+        const unsupportedMsg = 'Location services are not supported by this browser.';
+        setPermissionState('unsupported');
+        setDeviceLocationStatus('unsupported');
+        setDeviceLocationError(unsupportedMsg);
+        if (applyToPending) setError(unsupportedMsg);
+        return null;
+      }
+
+      setIsLocatingDevice(true);
+      setDeviceLocationStatus('locating');
+      setDeviceLocationError(null);
+      if (applyToPending) {
+        setIsLoading(true);
+        setError(null);
+      }
+
+      const promise = (async (): Promise<UserLocation | null> => {
+        try {
+          const deviceCoords = await locationService.getCurrentDeviceLocation({ forceFresh });
+          if (!isMountedRef.current) return null;
+
+          setPermissionState('granted');
+
+          const geocoded = await locationService.reverseGeocode(
+            deviceCoords.latitude,
+            deviceCoords.longitude
+          );
+          if (!isMountedRef.current) return null;
+
+          const now = Date.now();
+          const newLocation: UserLocation = {
+            latitude: deviceCoords.latitude,
+            longitude: deviceCoords.longitude,
+            displayName: geocoded.displayName || 'Current Device Location',
+            city: geocoded.city,
+            locality: geocoded.locality,
+            district: geocoded.district,
+            state: geocoded.state,
+            country: geocoded.country,
+            postalCode: geocoded.postalCode,
+            accuracy: deviceCoords.accuracy,
+            source: 'device',
+            timestamp: now,
+            verifiedAt: now,
+          };
+
+          setCurrentDeviceLocation(newLocation);
+          setLastKnownDeviceLocation(newLocation);
+          setDeviceLocationStatus('verified');
+          setDeviceLocationError(null);
+
+          try {
+            localStorage.setItem(LAST_KNOWN_DEVICE_KEY, JSON.stringify(newLocation));
+          } catch {
+            // Ignore storage errors
+          }
+
+          if (applyToPending) {
+            setPendingLocation(newLocation);
+          }
+
+          return newLocation;
+        } catch (err: any) {
+          if (!isMountedRef.current) return null;
+          const message = err?.message || 'Failed to acquire current device location.';
+          const lower = message.toLowerCase();
+
+          setDeviceLocationError(message);
+          if (applyToPending) {
+            setError(message);
+          }
+
+          if (lower.includes('blocked') || lower.includes('denied')) {
+            setPermissionState('denied');
+            setDeviceLocationStatus('denied');
+          } else if (lower.includes('unavailable')) {
+            setPermissionState('unavailable');
+            setDeviceLocationStatus('unavailable');
+          } else if (lower.includes('timed out')) {
+            setPermissionState('timeout');
+            setDeviceLocationStatus('timeout');
+          } else {
+            setDeviceLocationStatus('unavailable');
+          }
+          return null;
+        } finally {
+          geoInFlightRef.current = null;
+          if (isMountedRef.current) {
+            setIsLocatingDevice(false);
+            if (applyToPending) {
+              setIsLoading(false);
+            }
+          }
+        }
+      })();
+
+      geoInFlightRef.current = promise;
+      return promise;
+    },
+    [LAST_KNOWN_DEVICE_KEY]
+  );
+
+  // Explicit helper for verifying Current Device Location without altering Selected Farm Location or picker pending state
+  const detectCurrentDeviceLocation = useCallback(
+    async (options?: { forceFresh?: boolean }): Promise<UserLocation | null> => {
+      return requestCurrentLocation({
+        applyToPending: false,
+        forceFresh: options?.forceFresh ?? true,
+      });
+    },
+    [requestCurrentLocation]
+  );
+
+  // Synchronize browser permission state and auto-detect ONCE if permission is already granted
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!navigator?.geolocation) {
+      setPermissionState('unsupported');
+      setDeviceLocationStatus('unsupported');
+      return;
+    }
+
+    let permStatus: PermissionStatus | null = null;
+    let cancelled = false;
+
+    if (navigator.permissions?.query) {
       navigator.permissions
         .query({ name: 'geolocation' as PermissionName })
         .then((status) => {
-          setPermissionState(status.state as LocationPermissionState);
+          if (cancelled) return;
+          permStatus = status;
+          const state = status.state as LocationPermissionState;
+          setPermissionState(state);
+
+          if (state === 'granted' && !autoGeoCheckedRef.current) {
+            autoGeoCheckedRef.current = true;
+            detectCurrentDeviceLocation({ forceFresh: false });
+          } else if (state === 'denied') {
+            setDeviceLocationStatus('denied');
+            setDeviceLocationError('Location access is blocked by browser settings.');
+          }
+
           status.onchange = () => {
-            setPermissionState(status.state as LocationPermissionState);
+            if (cancelled) return;
+            const updatedState = status.state as LocationPermissionState;
+            setPermissionState(updatedState);
+            if (updatedState === 'granted') {
+              detectCurrentDeviceLocation({ forceFresh: true });
+            } else if (updatedState === 'denied') {
+              setCurrentDeviceLocation(null);
+              setDeviceLocationStatus('denied');
+              setDeviceLocationError('Location access is blocked by browser settings.');
+            }
           };
         })
         .catch(() => {});
     }
-  }, []);
 
-  // Save confirmed location to storage & update context
+    return () => {
+      cancelled = true;
+      if (permStatus) {
+        permStatus.onchange = null;
+      }
+    };
+  }, [detectCurrentDeviceLocation]);
+
+  // Save confirmed Selected Farm / Field Location to storage & update context
   const saveLocation = useCallback((newLoc: UserLocation) => {
     if (!isValidUserLocation(newLoc)) return;
 
@@ -118,12 +409,12 @@ export const LocationProvider: React.FC<{ children: React.ReactNode; account: st
       timestamp: Date.now(),
     };
 
-    setLocation(validated);
+    setSelectedFarmLocation(validated);
     setPendingLocation(validated);
     setError(null);
 
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(validated));
+      localStorage.setItem(FARM_STORAGE_KEY, JSON.stringify(validated));
     } catch {
       // Ignore storage errors
     }
@@ -143,65 +434,7 @@ export const LocationProvider: React.FC<{ children: React.ReactNode; account: st
       }
       return updated;
     });
-  }, []);
-
-  // Request device current location via browser Geolocation API
-  const requestCurrentLocation = useCallback(async (): Promise<UserLocation | null> => {
-    requestSeqRef.current += 1;
-    const seq = requestSeqRef.current;
-
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      const deviceCoords = await locationService.getCurrentDeviceLocation();
-      if (seq !== requestSeqRef.current) return null;
-
-      setPermissionState('granted');
-
-      // Reverse geocode address details
-      const geocoded = await locationService.reverseGeocode(
-        deviceCoords.latitude,
-        deviceCoords.longitude
-      );
-      if (seq !== requestSeqRef.current) return null;
-
-      const newLocation: UserLocation = {
-        latitude: deviceCoords.latitude,
-        longitude: deviceCoords.longitude,
-        displayName: geocoded.displayName || 'Current Device Location',
-        city: geocoded.city,
-        locality: geocoded.locality,
-        district: geocoded.district,
-        state: geocoded.state,
-        country: geocoded.country,
-        postalCode: geocoded.postalCode,
-        accuracy: deviceCoords.accuracy,
-        source: 'device',
-        timestamp: Date.now(),
-      };
-
-      setPendingLocation(newLocation);
-      return newLocation;
-    } catch (err: any) {
-      if (seq !== requestSeqRef.current) return null;
-      const message = err.message || 'Failed to acquire current location.';
-      setError(message);
-      if (message.toLowerCase().includes('blocked') || message.toLowerCase().includes('denied')) {
-        setPermissionState('denied');
-      } else if (message.toLowerCase().includes('unavailable')) {
-        setPermissionState('unavailable');
-      } else if (message.toLowerCase().includes('timed out')) {
-        setPermissionState('timeout');
-      }
-      return null;
-    } finally {
-      if (seq === requestSeqRef.current) {
-        setIsLoading(false);
-      }
-    }
-  }, []);
-
+  }, [FARM_STORAGE_KEY, RECENT_KEY]);
   // Search locations helper
   const searchLocations = useCallback(async (query: string, signal?: AbortSignal): Promise<LocationSearchResult[]> => {
     return locationService.searchLocations(query, signal);
@@ -276,41 +509,24 @@ export const LocationProvider: React.FC<{ children: React.ReactNode; account: st
     }
   }, []);
 
-
-  // Refresh saved location telemetry
+  // Refresh current device location independently without overwriting selectedFarmLocation
   const refreshLocation = useCallback(async () => {
-    if (location?.source === 'device') {
-      const refreshed = await requestCurrentLocation();
-      if (refreshed) {
-        saveLocation(refreshed);
-      }
-    } else if (location) {
-      setIsLoading(true);
-      try {
-        const geocoded = await locationService.reverseGeocode(location.latitude, location.longitude);
-        const updated: UserLocation = {
-          ...location,
-          ...geocoded,
-          timestamp: Date.now(),
-        };
-        saveLocation(updated);
-      } finally {
-        setIsLoading(false);
-      }
-    }
-  }, [location, requestCurrentLocation, saveLocation]);
+    await detectCurrentDeviceLocation({ forceFresh: true });
+  }, [detectCurrentDeviceLocation]);
 
-  // Clear saved location
+  // Clear saved Selected Farm Location (never clears live device location)
   const clearLocation = useCallback(() => {
-    setLocation(null);
+    setSelectedFarmLocation(null);
     setPendingLocation(null);
     setError(null);
     try {
-      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(FARM_STORAGE_KEY);
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+      localStorage.removeItem(UNSCOPED_LEGACY_STORAGE_KEY);
     } catch {
       // Ignore
     }
-  }, []);
+  }, [FARM_STORAGE_KEY, LEGACY_STORAGE_KEY]);
 
   const clearRecentLocations = useCallback(() => {
     setRecentLocations([]);
@@ -319,42 +535,76 @@ export const LocationProvider: React.FC<{ children: React.ReactNode; account: st
     } catch {
       // Ignore
     }
-  }, []);
+  }, [RECENT_KEY]);
 
   const openPicker = useCallback(() => {
-    setPendingLocation(location);
+    setPendingLocation(selectedFarmLocation);
     setIsPickerOpen(true);
-  }, [location]);
+  }, [selectedFarmLocation]);
 
   const closePicker = useCallback(() => {
     setIsPickerOpen(false);
     setError(null);
   }, []);
 
+  const contextValue = useMemo(
+    () => ({
+      location: selectedFarmLocation,
+      selectedFarmLocation,
+      currentDeviceLocation,
+      lastKnownDeviceLocation,
+      deviceLocationStatus,
+      deviceLocationError,
+      pendingLocation,
+      permissionState,
+      isLoading,
+      isLocatingDevice,
+      error,
+      hasLocation: !!selectedFarmLocation,
+      recentLocations,
+      isPickerOpen,
+      requestCurrentLocation,
+      detectCurrentDeviceLocation,
+      searchLocations,
+      selectSearchResult,
+      selectMapLocation,
+      setPendingLocation,
+      saveLocation,
+      clearLocation,
+      refreshLocation,
+      openPicker,
+      closePicker,
+      clearRecentLocations,
+    }),
+    [
+      selectedFarmLocation,
+      currentDeviceLocation,
+      lastKnownDeviceLocation,
+      deviceLocationStatus,
+      deviceLocationError,
+      pendingLocation,
+      permissionState,
+      isLoading,
+      isLocatingDevice,
+      error,
+      recentLocations,
+      isPickerOpen,
+      requestCurrentLocation,
+      detectCurrentDeviceLocation,
+      searchLocations,
+      selectSearchResult,
+      selectMapLocation,
+      saveLocation,
+      clearLocation,
+      refreshLocation,
+      openPicker,
+      closePicker,
+      clearRecentLocations,
+    ]
+  );
+
   return (
-    <LocationContext.Provider
-      value={{
-        location,
-        pendingLocation,
-        permissionState,
-        isLoading,
-        error,
-        hasLocation: !!location,
-        recentLocations,
-        isPickerOpen,
-        requestCurrentLocation,
-        searchLocations,
-        selectSearchResult,
-        selectMapLocation,
-        setPendingLocation,
-        saveLocation,
-        clearLocation,
-        refreshLocation,
-        openPicker,
-        closePicker,
-        clearRecentLocations,
-      }}
-    >
+    <LocationContext.Provider value={contextValue}>
       {children}
     </LocationContext.Provider>
   );
@@ -367,4 +617,3 @@ export const useLocationContext = () => {
   }
   return context;
 };
-

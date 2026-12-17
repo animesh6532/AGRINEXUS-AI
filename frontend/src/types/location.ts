@@ -1,6 +1,21 @@
-export type LocationSource = 'device' | 'search' | 'map' | 'manual';
+export type LocationSource = 'device' | 'search' | 'map' | 'manual' | 'farm_record';
 
-export type LocationPermissionState = 'prompt' | 'granted' | 'denied' | 'unavailable' | 'timeout';
+export type LocationPermissionState =
+  | 'prompt'
+  | 'granted'
+  | 'denied'
+  | 'unavailable'
+  | 'timeout'
+  | 'unsupported';
+
+export type DeviceLocationStatus =
+  | 'idle'
+  | 'locating'
+  | 'verified'
+  | 'denied'
+  | 'unavailable'
+  | 'timeout'
+  | 'unsupported';
 
 export interface UserLocation {
   latitude: number;
@@ -15,6 +30,7 @@ export interface UserLocation {
   accuracy?: number;
   source: LocationSource;
   timestamp: number;
+  verifiedAt?: number;
 }
 
 export interface LocationSearchResult {

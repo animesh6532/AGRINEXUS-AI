@@ -1,5 +1,5 @@
 import { sessionToken, clearSession, storeSession } from '../services/session';
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { api, ApiClientError } from '../services/api';
 
 export interface UserProfile {
@@ -71,53 +71,73 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => { active = false; };
   }, [acceptSession]);
 
-  const login: AuthContextType['login'] = async (email, password, remember = true) => {
+  const login: AuthContextType['login'] = useCallback(async (email, password, remember = true) => {
     const data = await api.loginUser({ email: email.trim(), password });
     if (!data?.access_token) throw new Error('No session returned.');
-    if (!data.user?.id) throw new Error("Invalid account response.");
+    if (!data.user?.id) throw new Error('Invalid account response.');
     storeSession(data.access_token, remember);
     acceptSession(data);
-  };
+  }, [acceptSession]);
 
-  const signup: AuthContextType['signup'] = async payload => {
+  const signup: AuthContextType['signup'] = useCallback(async (payload) => {
     const data = await api.registerUser({
-      full_name: payload.name.trim(), email: payload.email.trim(),
-      password: payload.password, primary_crop: payload.primaryCrop, location: payload.location,
+      full_name: payload.name.trim(),
+      email: payload.email.trim(),
+      password: payload.password,
+      primary_crop: payload.primaryCrop,
+      location: payload.location,
     });
     if (!data?.access_token) throw new Error('No session returned.');
-    if (!data.user?.id) throw new Error("Invalid account response.");
+    if (!data.user?.id) throw new Error('Invalid account response.');
     storeSession(data.access_token, true);
-    const guest = 'agrinexus.location.v1.guest';
-    const selected = localStorage.getItem(guest);
-    if (selected && payload.location) {
-      localStorage.setItem('agrinexus.location.v1.' + data.user.id, selected);
-      localStorage.removeItem(guest);
-      localStorage.removeItem('agrinexus.recent_locations.v1.guest');
+    const guestKeys = ['agrinexus.farm_location.v1.guest', 'agrinexus.location.v1.guest'];
+    for (const guestKey of guestKeys) {
+      const selected = localStorage.getItem(guestKey);
+      if (selected && payload.location) {
+        const targetPrefix = guestKey.startsWith('agrinexus.farm_location')
+          ? 'agrinexus.farm_location.v1.'
+          : 'agrinexus.location.v1.';
+        localStorage.setItem(targetPrefix + data.user.id, selected);
+        localStorage.removeItem(guestKey);
+      }
     }
+    localStorage.removeItem('agrinexus.recent_locations.v1.guest');
     acceptSession(data, payload.primaryCrop);
-  };
+  }, [acceptSession]);
 
-  const logout = () => {
+  const logout = useCallback(() => {
     clearSession();
     setUser(null);
-  };
-
-  const updateProfile = useCallback((updated: Partial<UserProfile>) => {
-    setUser(current => current ? { ...current, ...updated } : null);
   }, []);
 
+  const updateProfile = useCallback((updated: Partial<UserProfile>) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const hasChanges = (Object.keys(updated) as (keyof UserProfile)[]).some(
+        (key) => updated[key] !== undefined && prev[key] !== updated[key]
+      );
+      if (!hasChanges) {
+        return prev;
+      }
+      return { ...prev, ...updated };
+    });
+  }, []);
+
+  const contextValue = useMemo(
+    () => ({
+      user,
+      isAuthenticated: !!user,
+      isLoading,
+      login,
+      signup,
+      logout,
+      updateProfile,
+    }),
+    [user, isLoading, login, signup, logout, updateProfile]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        isAuthenticated: !!user,
-        isLoading,
-        login,
-        signup,
-        logout,
-        updateProfile,
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

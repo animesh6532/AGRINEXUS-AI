@@ -27,7 +27,7 @@ export function NavigationList({ collapsed = false, onSelect }: {collapsed?: boo
   );
 }
 
-export function Sidebar({collapsed, onToggle}: {collapsed: boolean; onToggle: () => void}) {
+export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   useEffect(() => {
     function toggle(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'b') {

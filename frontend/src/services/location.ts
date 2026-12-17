@@ -1,4 +1,4 @@
-import { UserLocation, LocationSearchResult, LocationSource } from '../types/location';
+import { UserLocation, LocationSearchResult } from '../types/location';
 
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN || '';
 
@@ -21,44 +21,69 @@ export function resetSearchSessionToken(): void {
 export const locationService = {
   /**
    * One-time acquisition of device coordinates using browser Geolocation API.
+   * Attempts high accuracy first and falls back to standard OS/Wi-Fi location
+   * only on POSITION_UNAVAILABLE or TIMEOUT (never on PERMISSION_DENIED).
    */
-  async getCurrentDeviceLocation(): Promise<{ latitude: number; longitude: number; accuracy?: number }> {
+  async getCurrentDeviceLocation(options?: {
+    forceFresh?: boolean;
+  }): Promise<{ latitude: number; longitude: number; accuracy?: number }> {
     if (typeof window === 'undefined' || !navigator || !navigator.geolocation) {
       throw new Error('Location services are not supported by this browser.');
     }
 
-    return new Promise((resolve, reject) => {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          resolve({
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            accuracy: position.coords.accuracy,
-          });
-        },
-        (error) => {
-          switch (error.code) {
-            case error.PERMISSION_DENIED:
-              reject(new Error('Location access is blocked. You can still search for your location manually.'));
-              break;
-            case error.POSITION_UNAVAILABLE:
-              reject(new Error('Device location information is currently unavailable.'));
-              break;
-            case error.TIMEOUT:
-              reject(new Error('Location acquisition request timed out. Please try again.'));
-              break;
-            default:
-              reject(new Error('An unexpected error occurred while requesting device location.'));
-              break;
+    const maximumAge = options?.forceFresh ? 0 : 60000;
+
+    const requestPosition = (enableHighAccuracy: boolean, timeout: number) =>
+      new Promise<{ latitude: number; longitude: number; accuracy?: number }>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            resolve({
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+              accuracy: position.coords.accuracy,
+            });
+          },
+          (error) => {
+            reject(error);
+          },
+          {
+            enableHighAccuracy,
+            timeout,
+            maximumAge,
           }
-        },
-        {
-          enableHighAccuracy: true,
-          timeout: 15000,
-          maximumAge: 300000,
+        );
+      });
+
+    const mapGeoError = (error: any): Error => {
+      if (error && typeof error.code === 'number') {
+        switch (error.code) {
+          case 1: // PERMISSION_DENIED
+            return new Error('Location access is blocked. You can still search for your location manually.');
+          case 2: // POSITION_UNAVAILABLE
+            return new Error('Device location information is currently unavailable.');
+          case 3: // TIMEOUT
+            return new Error('Location acquisition request timed out. Please try again.');
+          default:
+            return new Error('An unexpected error occurred while requesting device location.');
         }
-      );
-    });
+      }
+      return new Error(error?.message || 'An unexpected error occurred while requesting device location.');
+    };
+
+    try {
+      return await requestPosition(true, 8000);
+    } catch (err: any) {
+      // Do not retry if user denied permission
+      if (err?.code === 1) {
+        throw mapGeoError(err);
+      }
+      // Retry once with standard accuracy (helps Windows/desktop Wi-Fi location)
+      try {
+        return await requestPosition(false, 10000);
+      } catch (fallbackErr: any) {
+        throw mapGeoError(fallbackErr);
+      }
+    }
   },
 
   /**
@@ -302,15 +327,31 @@ export const locationService = {
       const addr = data.address || {};
 
       const city = addr.city || addr.town || addr.village || addr.municipality || addr.suburb || addr.county;
-      const locality = addr.suburb || addr.village || addr.neighbourhood;
+      const locality = addr.suburb || addr.neighbourhood || addr.quarter || addr.village;
       const district = addr.state_district || addr.county || addr.district || city;
       const state = addr.state || addr.region;
       const country = addr.country;
       const postalCode = addr.postcode;
 
-      const primary = locality || city || addr.road || 'Selected Field Location';
-      const secondaryParts = [district, state, country].filter((p) => p && p !== primary);
-      const displayName = secondaryParts.length > 0 ? `${primary}, ${secondaryParts.join(', ')}` : primary;
+      const primary = city || locality || addr.road || 'Selected Field Location';
+      const rawParts = [
+        locality && locality.toLowerCase() !== primary.toLowerCase() ? locality : undefined,
+        primary,
+        district,
+        state,
+        country,
+      ].filter((p): p is string => Boolean(p && p.trim()));
+
+      const seen = new Set<string>();
+      const uniqueParts: string[] = [];
+      for (const part of rawParts) {
+        const key = part.trim().toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          uniqueParts.push(part.trim());
+        }
+      }
+      const displayName = uniqueParts.length > 0 ? uniqueParts.join(', ') : primary;
 
       return {
         latitude,

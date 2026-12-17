@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useLocationContext } from '../context/LocationContext';
 import { useFarmerProfile } from '../context/FarmerProfileContext';
@@ -34,19 +35,44 @@ export function usePageContext(): PageContext {
   const { location } = useLocationContext();
   const { selectedFarm, selectedField, selectedCrop } = useFarmerProfile();
 
-  return {
-    route: pathname,
-    page_name: pageName,
-    selected_farm_id: selectedFarm?.id,
-    selected_farm_name: selectedFarm?.farm_name,
-    selected_field_id: selectedField?.id,
-    selected_field_name: selectedField?.field_name,
-    selected_crop_id: selectedCrop?.id,
-    selected_crop_name: selectedCrop?.crop_name,
-    selected_location: location ? {
-      latitude: location.latitude,
-      longitude: location.longitude,
-      displayName: location.displayName,
-    } : undefined,
-  };
+  const selectedFarmId = selectedFarm?.id;
+  const selectedFarmName = selectedFarm?.farm_name;
+  const selectedFieldId = selectedField?.id;
+  const selectedFieldName = selectedField?.field_name;
+  const selectedCropId = selectedCrop?.id;
+  const selectedCropName = selectedCrop?.crop_name;
+
+  const locLat = location?.latitude;
+  const locLon = location?.longitude;
+  const locName = location?.displayName;
+
+  return useMemo(
+    () => ({
+      route: pathname,
+      page_name: pageName,
+      selected_farm_id: selectedFarmId,
+      selected_farm_name: selectedFarmName,
+      selected_field_id: selectedFieldId,
+      selected_field_name: selectedFieldName,
+      selected_crop_id: selectedCropId,
+      selected_crop_name: selectedCropName,
+      selected_location:
+        locLat !== undefined && locLon !== undefined && locName !== undefined
+          ? { latitude: locLat, longitude: locLon, displayName: locName }
+          : undefined,
+    }),
+    [
+      pathname,
+      pageName,
+      selectedFarmId,
+      selectedFarmName,
+      selectedFieldId,
+      selectedFieldName,
+      selectedCropId,
+      selectedCropName,
+      locLat,
+      locLon,
+      locName,
+    ]
+  );
 }
