@@ -7,14 +7,13 @@ import base64
 import hashlib
 import hmac
 import json
-import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from .config import settings
 
-SECRET_KEY = os.getenv("JWT_SECRET", "agrinexus_secret_key_2026_production_secure_key_99")
+SECRET_KEY = settings.JWT_SECRET or secrets.token_urlsafe(48)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_DAYS = 30
 
@@ -98,3 +97,7 @@ def decode_access_token(token: str) -> Optional[Dict[str, Any]]:
         return payload
     except Exception:
         return None
+
+
+def session_version(password_hash: str) -> str:
+    return hmac.new(SECRET_KEY.encode(), password_hash.encode(), hashlib.sha256).hexdigest()

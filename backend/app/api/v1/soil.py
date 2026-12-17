@@ -6,7 +6,9 @@ from fastapi import APIRouter, HTTPException, status
 from ...schemas.soil import SoilAnalyzeRequest, SoilAnalyzeResponse
 from ...services.model_registry import ModelRegistry
 
-router = APIRouter(prefix="/soil", tags=["soil"])
+from .activity import AnalysisRoute
+
+router = APIRouter(route_class=AnalysisRoute, prefix="/soil", tags=["soil"])
 
 
 @router.post(

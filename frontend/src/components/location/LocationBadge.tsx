@@ -39,7 +39,7 @@ export const LocationBadge: React.FC<LocationBadgeProps> = ({
       case 'device':
         return 'Current Device Location';
       case 'search':
-        return 'Search Result';
+        return 'Search Result Location';
       case 'map':
         return 'Map Selection';
       case 'manual':
@@ -206,4 +206,5 @@ export const LocationBadge: React.FC<LocationBadgeProps> = ({
       <ChevronDown className="w-3 h-3 text-[#536056] group-hover:translate-y-0.5 transition-transform shrink-0" />
     </button>
   );
+
 };

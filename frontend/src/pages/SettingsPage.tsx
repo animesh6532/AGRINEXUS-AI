@@ -14,7 +14,7 @@ export const SettingsPage: React.FC = () => {
       <AgriculturalPageHero
         category="ACCOUNT"
         title="Platform Settings & System Status"
-        description="FastAPI backend connectivity, model registry readiness, liveness health checks, and platform operational preferences."
+        description="Manage your account and preferences."
         imageSrc="/images/hero-farmland.webp"
       >
         <Button

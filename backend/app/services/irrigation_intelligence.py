@@ -77,66 +77,22 @@ class IrrigationIntelligenceService:
         profile = self.repo.get_or_create_profile(user_id)
         farms = self.db.query(models.Farm).filter(models.Farm.farmer_id == profile.id).all()
 
-        if not farms:
-            # Create a default farm if none exists for seamless experience
-            default_farm = self.repo.create_farm(user_id, {
-                "farm_name": "My Farm",
-                "location_name": "North 24 Parganas, West Bengal",
-                "latitude": 22.5726,
-                "longitude": 88.3639,
-                "area_value": 2.0,
-                "area_unit": "acre",
-            })
-            farms = [default_farm]
-
-        # Resolve selected field
-        target_field: Optional[models.Field] = None
-        target_farm: Optional[models.Farm] = farms[0]
-
-        all_fields: List[models.Field] = []
-        for farm in farms:
-            all_fields.extend(farm.fields)
-
-        if field_id:
-            for f in all_fields:
-                if f.id == field_id:
-                    target_field = f
-                    target_farm = f.farm
-                    break
-
-        if not target_field:
-            if all_fields:
-                target_field = all_fields[0]
-                target_farm = target_field.farm
-            else:
-                # Create a default field for default farm
-                target_field = self.repo.create_field(user_id, {
-                    "farm_id": target_farm.id,
-                    "field_name": "Field 01",
-                    "area_value": target_farm.area_value,
-                    "area_unit": target_farm.area_unit,
-                    "soil_type": "Clay Loam",
-                })
-
-        # Resolve Active Crop Planting
-        active_crop: Optional[models.CropPlanting] = None
-        if target_field.plantings:
-            active_crop = next((p for p in target_field.plantings if p.status == "ACTIVE"), target_field.plantings[0])
-
+        fields = [field for farm in farms for field in farm.fields]
+        target_field = next((field for field in fields if field.id == field_id), None)
+        if field_id is not None and target_field is None:
+            raise ValueError("The selected field is unavailable. Select one of your fields.")
+        if not fields:
+            raise ValueError("Add a farm and field to your profile to see irrigation guidance.")
+        target_field = target_field or fields[0]
+        target_farm = target_field.farm
+        active_crop = next((crop for crop in target_field.plantings if crop.status == "ACTIVE"), None)
         if not active_crop:
-            # Create default Rice planting
-            active_crop = self.repo.create_crop_planting(user_id, {
-                "field_id": target_field.id,
-                "crop_name": "Rice",
-                "variety": "Swarna",
-                "sowing_date": (date.today() - timedelta(days=40)).isoformat(),
-                "growth_stage": "Vegetative",
-                "status": "ACTIVE",
-            })
+            raise ValueError("Add an active crop to this field before requesting irrigation guidance.")
 
-        # Location coordinates resolution
-        latitude = lat if lat is not None else (target_field.latitude or target_farm.latitude or 22.5726)
-        longitude = lon if lon is not None else (target_field.longitude or target_farm.longitude or 88.3639)
+        latitude = next((v for v in (lat, target_field.latitude, target_farm.latitude) if v is not None), None)
+        longitude = next((v for v in (lon, target_field.longitude, target_farm.longitude) if v is not None), None)
+        if latitude is None or longitude is None:
+            raise ValueError("Set your farm coordinates to see local irrigation guidance.")
 
         # Weather telemetry fetch
         current_weather = None
@@ -158,8 +114,8 @@ class IrrigationIntelligenceService:
         current_swc = target_field.moisture if (target_field.moisture is not None and target_field.moisture > 0) else 0.22
 
         # ET0 & Kc Engine
-        crop_name = active_crop.crop_name if active_crop else "Rice"
-        growth_stage = active_crop.growth_stage if active_crop else "Vegetative"
+        crop_name = active_crop.crop_name
+        growth_stage = active_crop.growth_stage or "Unknown"
 
         kc_value = self._get_crop_kc(crop_name, growth_stage)
         kc_note = f"FAO-56 Kc for {crop_name} ({growth_stage} stage)" if kc_value is not None else "Crop coefficient unavailable — irrigation depth cannot be calculated reliably."
@@ -354,8 +310,10 @@ class IrrigationIntelligenceService:
             .filter(models.Field.id == field_id, models.Farm.farmer_id == profile.id)
             .first()
         )
-        base_swc = field.moisture if (field and field.moisture) else 0.22
-        soil_type_str = (field.soil_type or "Clay Loam").lower() if field else "clay loam"
+        if field is None:
+            raise LookupError("Field not found.")
+        base_swc = field.moisture if field.moisture is not None else 0.22
+        soil_type_str = (field.soil_type or "Clay Loam").lower()
         fc = SOIL_PHYSICS.get(soil_type_str, SOIL_PHYSICS["clay loam"])["fc"]
         crit = SOIL_PHYSICS.get(soil_type_str, SOIL_PHYSICS["clay loam"])["critical"]
 

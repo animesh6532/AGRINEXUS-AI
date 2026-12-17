@@ -57,7 +57,7 @@ export const YieldPage: React.FC = () => {
       <AgriculturalPageHero
         category="FIELD INTELLIGENCE"
         title="Harvest Yield Forecasting"
-        description="From field conditions to harvest outlook. XGBoost regression model predicting crop yield with 95% uncertainty interval bounds based on area, rainfall, and input intensity."
+        description="Estimate harvest yield using crop details and growing conditions."
         imageSrc="/images/yield-intelligence.webp"
       />
 

@@ -8,7 +8,9 @@ from ...schemas.pest import VisualPestPredictResponse, PestRiskRequest, PestRisk
 from ...services.model_registry import ModelRegistry
 from ...core.config import settings
 
-router = APIRouter(prefix="/pest", tags=["pest"])
+from .activity import AnalysisRoute
+
+router = APIRouter(route_class=AnalysisRoute, prefix="/pest", tags=["pest"])
 
 
 @router.post(

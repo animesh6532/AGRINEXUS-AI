@@ -14,7 +14,7 @@ from ..core.logging import logger
 engine = create_engine(
     settings.DATABASE_URL,
     connect_args={"check_same_thread": False} if "sqlite" in settings.DATABASE_URL else {},
-    poolclass=StaticPool if "sqlite" in settings.DATABASE_URL else None,
+    poolclass=StaticPool if settings.DATABASE_URL in ("sqlite://", "sqlite:///:memory:") else None,
     echo=settings.DEBUG,
 )
 
@@ -59,6 +59,7 @@ def create_tables():
             "farmer_profiles": [
                 ("timezone", "VARCHAR(50) DEFAULT 'Asia/Kolkata'"),
                 ("location", "VARCHAR(250)"),
+                ("primary_crop", "VARCHAR(100)"),
                 ("preferred_units", "VARCHAR(30) DEFAULT 'acre'"),
             ],
             "fields": [
@@ -71,7 +72,7 @@ def create_tables():
             ],
         }
 
-        with engine.connect() as conn:
+        with engine.begin() as conn:
             for tname, missing_cols in table_column_map.items():
                 if tname in table_names:
                     existing_cols = {c["name"] for c in inspector.get_columns(tname)}
@@ -79,7 +80,24 @@ def create_tables():
                         if col_name not in existing_cols:
                             logger.info(f"Auto-migrating database: Adding missing column '{col_name}' to table '{tname}'")
                             conn.execute(text(f"ALTER TABLE {tname} ADD COLUMN {col_name} {col_type}"))
-            conn.commit()
+            # Preserve historical SQLite rows while enforcing new assignments.
+            if engine.dialect.name == "sqlite" and not any(
+                fk["referred_table"] == "users" and fk["constrained_columns"] == ["user_id"]
+                for fk in inspector.get_foreign_keys("farmer_profiles")
+            ):
+                for name, operation in (("insert", "INSERT"), ("update", "UPDATE OF user_id")):
+                    conn.execute(text(f"""
+                        CREATE TRIGGER IF NOT EXISTS profile_owner_{name}
+                        BEFORE {operation} ON farmer_profiles
+                        WHEN NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.user_id)
+                        BEGIN SELECT RAISE(ABORT, 'Missing profile owner'); END
+                    """))
+                conn.execute(text("""
+                    CREATE TRIGGER IF NOT EXISTS profile_owner_delete
+                    BEFORE DELETE ON users
+                    WHEN EXISTS (SELECT 1 FROM farmer_profiles WHERE user_id = OLD.id)
+                    BEGIN SELECT RAISE(ABORT, 'Remove dependent profile first'); END
+                """))
 
         logger.info("Database connection verified and schema auto-migration completed successfully")
     except Exception as e:
@@ -98,7 +116,4 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
 
 
 # Ensure tables exist on import
-try:
-    create_tables()
-except Exception as _e:
-    pass
+create_tables()

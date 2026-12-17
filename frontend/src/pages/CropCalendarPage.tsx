@@ -249,7 +249,7 @@ export const CropCalendarPageContent: React.FC = () => {
       <AgriculturalPageHero
         category="FIELD SIGNALS"
         title="Field Season Calendar & Growth Planner"
-        description="Calculate growth stages, sowing window compliance, field tasks, and estimated harvest dates dynamically from sowing date."
+        description="Choose a sowing date to see growth stages, field tasks and estimated harvest dates."
         imageSrc="/images/crop-calendar.webp"
       >
         <div className="space-y-3">

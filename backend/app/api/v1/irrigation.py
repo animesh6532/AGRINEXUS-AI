@@ -5,7 +5,7 @@ Provides digital irrigation advisory, FAO water balance (ET0, Kc, ETc),
 """
 
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from ...core.dependencies import get_db
@@ -22,12 +22,12 @@ from ...schemas.irrigation import (
 from ...services.irrigation_intelligence import IrrigationIntelligenceService
 from ...services.model_registry import ModelRegistry
 
-router = APIRouter(prefix="/irrigation", tags=["Irrigation Intelligence & Water Management"])
+from .auth import get_current_user_id
 
+from .activity import AnalysisRoute
 
-def get_current_user_id(x_user_id: Optional[str] = Header(None, alias="X-User-ID")) -> str:
-    """Extract authenticated user ID from request header or default."""
-    return x_user_id.strip() if x_user_id and x_user_id.strip() else "default_farmer"
+router = APIRouter(route_class=AnalysisRoute, prefix="/irrigation", tags=["Irrigation Intelligence & Water Management"])
+
 
 
 @router.get(
@@ -51,6 +51,8 @@ async def get_irrigation_intelligence(
     try:
         intel = await service.get_intelligence(user_id=user_id, field_id=field_id, lat=lat, lon=lon)
         return intel
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except Exception as e:
         logger.error(f"Error generating irrigation intelligence: {e}", exc_info=True)
         raise HTTPException(
@@ -117,13 +119,16 @@ def simulate_what_if(
 ):
     """Simulate projected soil water content and deficit for custom irrigation/rainfall scenarios."""
     service = IrrigationIntelligenceService(db)
-    res = service.simulate_what_if(
-        user_id=user_id,
-        field_id=payload.field_id,
-        custom_irrigation_mm=payload.custom_irrigation_mm or 0.0,
-        delay_hours=payload.delay_hours or 0,
-        simulated_rain_mm=payload.simulated_rain_mm or 0.0,
-    )
+    try:
+        res = service.simulate_what_if(
+            user_id=user_id,
+            field_id=payload.field_id,
+            custom_irrigation_mm=payload.custom_irrigation_mm or 0.0,
+            delay_hours=payload.delay_hours or 0,
+            simulated_rain_mm=payload.simulated_rain_mm or 0.0,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, "Field not found.") from exc
     return res
 
 

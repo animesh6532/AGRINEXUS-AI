@@ -33,29 +33,25 @@ export function usePageContext(): PageContext {
   }
 
   const { location } = useLocationContext();
-  const { selectedField, selectedCrop } = useFarmerProfile();
+  const { selectedFarm, selectedField, selectedCrop } = useFarmerProfile();
 
-  const userLocation: PageContext['selected_location'] = location
-    ? {
-        latitude: location.latitude,
-        longitude: location.longitude,
-        displayName: location.displayName,
-      }
-    : undefined;
-
+  const selectedFarmId = selectedFarm?.id;
+  const selectedFarmName = selectedFarm?.farm_name;
   const selectedFieldId = selectedField?.id;
   const selectedFieldName = selectedField?.field_name;
   const selectedCropId = selectedCrop?.id;
   const selectedCropName = selectedCrop?.crop_name;
 
-  const locLat = userLocation?.latitude;
-  const locLon = userLocation?.longitude;
-  const locName = userLocation?.displayName;
+  const locLat = location?.latitude;
+  const locLon = location?.longitude;
+  const locName = location?.displayName;
 
   return useMemo(
     () => ({
       route: pathname,
       page_name: pageName,
+      selected_farm_id: selectedFarmId,
+      selected_farm_name: selectedFarmName,
       selected_field_id: selectedFieldId,
       selected_field_name: selectedFieldName,
       selected_crop_id: selectedCropId,
@@ -65,6 +61,18 @@ export function usePageContext(): PageContext {
           ? { latitude: locLat, longitude: locLon, displayName: locName }
           : undefined,
     }),
-    [pathname, pageName, selectedFieldId, selectedFieldName, selectedCropId, selectedCropName, locLat, locLon, locName]
+    [
+      pathname,
+      pageName,
+      selectedFarmId,
+      selectedFarmName,
+      selectedFieldId,
+      selectedFieldName,
+      selectedCropId,
+      selectedCropName,
+      locLat,
+      locLon,
+      locName,
+    ]
   );
 }

@@ -55,7 +55,7 @@ class SeasonEngine:
                 reg_season = "Kuruvai / Southwest Monsoon Season (Tamil Nadu)"
                 sowing = "June - July"
                 harvest = "September - October"
-            elif 10 <= month <= 1 or month == 12:
+            elif month >= 10 or month == 1:
                 season_type = "Rabi"
                 reg_season = "Samba / Thaladi (Northeast Monsoon Season - Tamil Nadu)"
                 sowing = "October - November"
@@ -72,7 +72,7 @@ class SeasonEngine:
                 reg_season = "Aman (Main Monsoon Rice/Kharif Season)"
                 sowing = "June - July"
                 harvest = "November - December"
-            elif 11 <= month <= 3:
+            elif month >= 11 or month <= 3:
                 season_type = "Rabi"
                 reg_season = "Boro / Winter Crop Season"
                 sowing = "November - December"

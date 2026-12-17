@@ -31,6 +31,7 @@ async def lifespan(app: FastAPI):
         logger.info("Database initialization completed")
     except Exception as e:
         logger.error(f"Failed to initialize database: {e}")
+        raise
 
     # 2. Load Frozen ML Model Artifacts Once on Startup
     try:
@@ -38,6 +39,16 @@ async def lifespan(app: FastAPI):
         registry.load_all_models()
     except Exception as e:
         logger.error(f"Critical error during Model Registry initialization: {e}")
+
+    # 3. Pexels Image Search Configuration Check
+    if config.settings.IMAGE_SEARCH_ENABLED:
+        key = getattr(config.settings, "PEXELS_API_KEY", "") or ""
+        if key and key.strip() not in ("", "your_pexels_api_key_here"):
+            logger.info("Pexels image provider: configured")
+        else:
+            logger.warning("Pexels image search enabled but PEXELS_API_KEY is missing.")
+    else:
+        logger.info("Pexels image provider: not configured")
 
     yield
 
@@ -66,7 +77,7 @@ app.add_middleware(
 
 
 # Include ALL API routers
-app.include_router(market.router)
+app.include_router(market.router, prefix="/api")
 app.include_router(weather.router)
 app.include_router(crop_calendar.router)
 app.include_router(decision.router)
@@ -107,7 +118,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         content={
             "success": False,
             "error": "Validation Failure",
-            "details": exc.errors()
+            "details": [{k: e[k] for k in ("loc", "msg", "type")} for e in exc.errors()]
         }
     )
 
@@ -140,3 +151,16 @@ async def health_check():
         "models_status": m_health["status"],
         "models": m_health["models"]
     }
+
+@app.get("/health/ready", tags=["health"])
+def readiness():
+    from sqlalchemy import text
+    from sqlalchemy.exc import SQLAlchemyError
+    try:
+        with connection.engine.connect() as db:
+            db.execute(text("SELECT 1 FROM users WHERE 1=0"))
+    except SQLAlchemyError:
+        return JSONResponse(status_code=503, content={"status": "unavailable", "database": "offline"})
+    health = ModelRegistry().get_health_status()
+    return JSONResponse(status_code=200 if health["status"] == "healthy" else 503,
+                        content={"status": health["status"], "database": "online", "models": health["models"]})

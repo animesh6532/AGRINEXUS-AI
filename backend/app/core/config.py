@@ -23,6 +23,14 @@ ENV_FILE_PATH = BACKEND_DIR / ".env"
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
+    JWT_SECRET: Optional[str] = Field(None, min_length=32)
+    SMTP_HOST: Optional[str] = None
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: Optional[str] = None
+    SMTP_PASSWORD: Optional[str] = None
+    SMTP_FROM: Optional[str] = None
+    FRONTEND_URL: Optional[str] = None
+
     # API Configuration
     API_V1_STR: str = "/api"
     PROJECT_NAME: str = "AgriNexus-AI"
@@ -52,6 +60,42 @@ class Settings(BaseSettings):
     DATA_GOV_API_KEY: Optional[str] = Field(
         default=None,
         description="API key for data.gov.in or agmarknet.gov.in"
+    )
+
+    # Google Places API Key (Backend-only)
+    GOOGLE_MAPS_API_KEY: Optional[str] = Field(
+        default=None,
+        description="Google Places API (New) key for supplier search"
+    )
+    GOOGLE_PLACES_API_KEY: Optional[str] = Field(
+        default=None,
+        description="Alias for Google Places API key"
+    )
+
+    # Supplier Provider & Overpass API Configuration
+    SUPPLIER_PROVIDER: str = Field(
+        default="osm",
+        description="Supplier provider ('osm' or 'google')"
+    )
+    OVERPASS_API_URL: str = Field(
+        default="https://overpass-api.de/api/interpreter",
+        description="Primary Overpass API endpoint URL"
+    )
+    SUPPLIER_CACHE_TTL: int = Field(
+        default=3600,
+        description="Supplier cache TTL in seconds (default 1 hour)"
+    )
+    SUPPLIER_DEFAULT_RADIUS_KM: float = Field(
+        default=5.0,
+        description="Default supplier search radius in km"
+    )
+    SUPPLIER_MAX_RADIUS_KM: float = Field(
+        default=20.0,
+        description="Maximum supplier search radius in km"
+    )
+    SUPPLIER_MAX_RESULTS: int = Field(
+        default=20,
+        description="Maximum supplier results returned"
     )
 
     # Image Resolution & Verification Configuration
@@ -166,7 +210,7 @@ settings = Settings()
 
 def _resolve_database_url(url: str) -> str:
     """Resolve database URL to absolute path based on backend directory."""
-    if not url or not url.startswith("sqlite:///"):
+    if not url or url == "sqlite:///:memory:" or not url.startswith("sqlite:///"):
         return url
 
     # Extract the file path from sqlite:///path

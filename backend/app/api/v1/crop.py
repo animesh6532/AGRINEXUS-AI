@@ -12,7 +12,9 @@ from ...schemas.crop import (
 from ...services.model_registry import ModelRegistry
 from ...services.agriculture.smart_crop_recommender import SmartCropRecommender
 
-router = APIRouter(prefix="/crop", tags=["crop"])
+from .activity import AnalysisRoute
+
+router = APIRouter(route_class=AnalysisRoute, prefix="/crop", tags=["crop"])
 
 
 @router.post(

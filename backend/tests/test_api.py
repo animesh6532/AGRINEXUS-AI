@@ -67,15 +67,14 @@ def test_get_historical_prices_no_data():
 
 
 def test_get_market_forecast_no_data():
-    """Test generating forecast for non-existent commodity."""
+    """Test generating forecast for commodity with sparse/no historical data."""
     response = test_client.get(
         "/api/market/forecast",
         params={"commodity": "NonExistentCommodity"}
     )
-    # Should return 400 since insufficient data for forecasting
+    # A baseline also needs at least one observation. Never invent a price.
     assert response.status_code == 400
-    data = response.json()
-    assert "detail" in data
+    assert "insufficient historical data" in response.json()["detail"].lower()
 
 
 def test_get_market_trend_no_data():

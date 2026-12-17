@@ -3,6 +3,7 @@ Unit tests for Farmer Profile, Farm, Field, Crop, and Farm Intelligence endpoint
 """
 
 import pytest
+from tests.identity import register_headers
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -44,17 +45,18 @@ client = TestClient(app)
 
 def test_farmer_profile_create_and_get():
     # 1. Get default profile
-    res = client.get("/api/v1/farmer/profile", headers={"X-User-ID": "test_user_1"})
+    headers = register_headers(client, "test_user_1")
+    res = client.get("/api/v1/farmer/profile", headers=headers)
     assert res.status_code == 200
     data = res.json()
-    assert data["user_id"] == "test_user_1"
+    assert data["user_id"] == client.get("/api/v1/auth/me", headers=headers).json()["user"]["id"]
     assert data["full_name"] in ("Default Farmer", "Test User 1")
 
     # 2. Update profile
     update_res = client.put(
         "/api/v1/farmer/profile",
         json={"full_name": "Animesh Farmer", "preferred_language": "bn"},
-        headers={"X-User-ID": "test_user_1"},
+        headers=headers,
     )
     assert update_res.status_code == 200
     updated_data = update_res.json()
@@ -63,7 +65,7 @@ def test_farmer_profile_create_and_get():
 
 
 def test_farm_field_crop_hierarchy_and_dashboard():
-    headers = {"X-User-ID": "test_user_scenario1"}
+    headers = register_headers(client, "test_user_scenario1")
 
     # Step 1: Create Farm
     farm_res = client.post(
@@ -179,7 +181,7 @@ def test_farm_field_crop_hierarchy_and_dashboard():
 
 
 def test_edit_crop_updates_intelligence():
-    headers = {"X-User-ID": "test_user_scenario2"}
+    headers = register_headers(client, "test_user_scenario2")
 
     # Setup Farm + Field + Rice
     farm = client.post("/api/v1/farmer/farms", json={"farm_name": "Farm X", "latitude": 22.0, "longitude": 88.0, "area_value": 2.0}, headers=headers).json()
@@ -202,8 +204,8 @@ def test_edit_crop_updates_intelligence():
 
 
 def test_authorization_isolation():
-    headers_user_a = {"X-User-ID": "user_a"}
-    headers_user_b = {"X-User-ID": "user_b"}
+    headers_user_a = register_headers(client, "user_a")
+    headers_user_b = register_headers(client, "user_b")
 
     # User A creates farm
     farm_a_res = client.post(
@@ -229,7 +231,7 @@ def test_authorization_isolation():
 
 
 def test_null_soil_updates_and_provenance():
-    headers = {"X-User-ID": "soil_test_user"}
+    headers = register_headers(client, "soil_test_user")
 
     farm_res = client.post(
         "/api/v1/farmer/farms",
@@ -271,7 +273,7 @@ def test_null_soil_updates_and_provenance():
 
 
 def test_area_unit_conversions():
-    headers = {"X-User-ID": "area_test_user"}
+    headers = register_headers(client, "area_test_user")
 
     farm_ha_res = client.post(
         "/api/v1/farmer/farms",
@@ -285,7 +287,7 @@ def test_area_unit_conversions():
 
 
 def test_location_separation_and_data_quality_consistency():
-    headers = {"X-User-ID": "loc_sep_user"}
+    headers = register_headers(client, "loc_sep_user")
 
     # Initial dashboard with minimal default profile -> low completeness, no fake fields
     dash_empty = client.get("/api/v1/farmer/dashboard", headers=headers).json()
@@ -338,5 +340,52 @@ def test_location_separation_and_data_quality_consistency():
     assert dash_canonical["location"]["display_name"] == "Sahid Matangini, Purba Medinipur"
     assert dash_canonical["location"]["source"] == "FARM_RECORD"
     assert dash_canonical["data_quality"]["profile_completeness_pct"] > dash_empty["data_quality"]["profile_completeness_pct"]
+
+
+def test_canonical_summary_and_multi_farm_switching():
+    headers = register_headers(client, "multi_farm_user")
+
+    # Step 1: Create Farm A (2 fields, 2 active crops on field 1, 1 active crop on field 2)
+    farm_a = client.post(
+        "/api/v1/farmer/farms",
+        json={"farm_name": "Farm Alpha", "location_name": "Champadali, North 24 Parganas", "latitude": 22.71, "longitude": 88.45, "area_value": 4.0},
+        headers=headers,
+    ).json()
+
+    farm_b = client.post(
+        "/api/v1/farmer/farms",
+        json={"farm_name": "Farm Beta", "location_name": "Barasat, West Bengal", "latitude": 22.72, "longitude": 88.48, "area_value": 6.0},
+        headers=headers,
+    ).json()
+
+    # Fields on Farm A
+    f_a1 = client.post("/api/v1/farmer/fields", json={"farm_id": farm_a["id"], "field_name": "Field A1", "area_value": 2.0}, headers=headers).json()
+    f_a2 = client.post("/api/v1/farmer/fields", json={"farm_id": farm_a["id"], "field_name": "Field A2", "area_value": 2.0}, headers=headers).json()
+
+    # Field on Farm B
+    f_b1 = client.post("/api/v1/farmer/fields", json={"farm_id": farm_b["id"], "field_name": "Field B1", "area_value": 6.0}, headers=headers).json()
+
+    # Crop on Farm A Field A1
+    client.post("/api/v1/farmer/crops", json={"field_id": f_a1["id"], "crop_name": "Rice", "status": "ACTIVE"}, headers=headers)
+    # Crop on Farm B Field B1
+    client.post("/api/v1/farmer/crops", json={"field_id": f_b1["id"], "crop_name": "Potato", "status": "ACTIVE"}, headers=headers)
+
+    # Dashboard with Farm A selected
+    dash_a = client.get(f"/api/v1/farmer/dashboard?farm_id={farm_a['id']}", headers=headers).json()
+    assert dash_a["summary"]["farmCount"] == 2
+    assert dash_a["summary"]["fieldCount"] == 2
+    assert dash_a["summary"]["activeCropCount"] == 1
+    assert dash_a["summary"]["activeCropFieldCount"] == 1
+    assert dash_a["location"]["display_name"] == "Champadali, North 24 Parganas"
+    assert dash_a["system_status"]["overall"] in ("Operational", "Degraded")
+
+    # Dashboard with Farm B selected
+    dash_b = client.get(f"/api/v1/farmer/dashboard?farm_id={farm_b['id']}", headers=headers).json()
+    assert dash_b["summary"]["farmCount"] == 2
+    assert dash_b["summary"]["fieldCount"] == 1
+    assert dash_b["summary"]["activeCropCount"] == 1
+    assert dash_b["summary"]["activeCropFieldCount"] == 1
+    assert dash_b["location"]["display_name"] == "Barasat, West Bengal"
+    assert dash_b["active_crop_cards"][0]["crop_name"] == "Potato"
 
 

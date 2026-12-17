@@ -120,7 +120,7 @@ export const CropPage: React.FC = () => {
       <AgriculturalPageHero
         category="AGRICULTURAL SUITABILITY ADVISOR"
         title="Know What Your Field Can Grow."
-        description="AgriNexus-AI combines field location, weather, soil and seasonal conditions to identify suitable crop options."
+        description="Compare crops for your soil, local weather and planting season."
         imageSrc="/images/crop-intelligence.webp"
       />
 

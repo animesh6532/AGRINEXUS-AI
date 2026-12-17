@@ -123,6 +123,17 @@ def test_auth_registration_login_flow():
     re_headers = {"Authorization": f"Bearer {re_token}"}
 
     # Fetch User A's dashboard after re-login
+    path = "/api/v1/farmer/profile"
+    saved = client.patch(path, headers=re_headers, json={"full_name": "  New Name  ", "location": "Pune"})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["farms"][0]["fields"][0]["plantings"]
+    assert client.get(path, headers=re_headers).json() == saved.json()
+    assert saved.json()["full_name"] == "New Name"
+    assert client.patch(path, headers=re_headers, json={"location": ""}).json()["location"] is None
+    assert client.patch(path, headers=re_headers, json={"full_name": " "}).status_code == 422
+    assert client.patch(path, headers=re_headers, json={"email": "other@example.org"}).status_code == 422
+    assert client.put(f"/api/v1/farmer/farms/{farm['id']}", headers=re_headers, json={"latitude": 91}).status_code == 422
+
     dash_res = client.get("/api/v1/farmer/dashboard", headers=re_headers)
     assert dash_res.status_code == 200
     dash = dash_res.json()
@@ -161,3 +172,43 @@ def test_cross_user_isolation():
     # User B attempts to delete User A's farm -> 404
     del_res = client.delete(f"/api/v1/farmer/farms/{farm_a['id']}", headers=headers_b)
     assert del_res.status_code == 404
+
+
+def test_session_and_recovery(monkeypatch):
+    from app.api.v1 import auth
+    from app.core.config import settings
+    from tests.identity import register_headers
+    for path in ["auth/me", "farmer/profile", "assistant/conversations", "irrigation/intelligence"]:
+        response = client.get("/api/v1/" + path, headers={"X-User-ID": "nobody", "Authorization": "Bearer invalid"})
+        assert response.status_code == 401
+    headers = register_headers(client, "recovery")
+    email = client.get("/api/v1/auth/me", headers=headers).json()["user"]["email"]
+    endpoint = "/api/v1/auth/forgot-password"
+    monkeypatch.setattr(settings, "SMTP_HOST", None)
+    assert client.post(endpoint, json={"email": email}).status_code == 503
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.example.org")
+    monkeypatch.setattr(settings, "SMTP_FROM", "sender@example.org")
+    monkeypatch.setattr(settings, "FRONTEND_URL", "https://example.org")
+    delivered = {}
+    monkeypatch.setattr(auth, "send_recovery", lambda address, token: delivered.update({address: token}))
+    assert client.post(endpoint, json={"email": email}).status_code == 202
+    token = delivered[email]
+    assert client.get("/api/v1/auth/me", headers={"Authorization": "Bearer " + token}).status_code == 401
+    payload = {"token": token, "password": "new-test-password"}
+    assert client.post("/api/v1/auth/reset-password", json=payload).status_code == 200
+    assert client.post("/api/v1/auth/reset-password", json=payload).status_code == 400
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+    assert client.post("/api/v1/auth/login", json={"email": email, "password": payload["password"]}).status_code == 200
+
+
+def test_signup_profile_values_survive_login():
+    payload = {"email": "signup@example.org", "password": "test-pass-123",
+               "full_name": "Farm Owner", "location": "Pune", "primary_crop": "Rice"}
+    assert client.post("/api/v1/auth/register", json=payload).status_code == 201
+    login = client.post("/api/v1/auth/login", json=payload)
+    assert login.status_code == 200
+    headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+    profile = client.get("/api/v1/farmer/profile", headers=headers).json()
+    assert profile["primary_crop"] == "Rice"
+    assert profile["location"] == "Pune"
+    assert client.post("/api/v1/auth/login", json={**payload, "password": "wrong"}).status_code == 401

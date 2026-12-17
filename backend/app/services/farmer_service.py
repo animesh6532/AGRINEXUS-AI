@@ -37,6 +37,9 @@ class FarmerRepository:
     ) -> models.FarmerProfile:
         profile = self.db.query(models.FarmerProfile).filter(models.FarmerProfile.user_id == user_id).first()
         if not profile:
+            account = self.db.get(models.User, user_id)
+            if account:
+                full_name, email = account.full_name, account.email
             profile = models.FarmerProfile(
                 user_id=user_id,
                 full_name=full_name,
@@ -50,18 +53,50 @@ class FarmerRepository:
             logger.info(f"Created new farmer profile for user_id: {user_id}")
         return profile
 
+    @staticmethod
+    def serialize_profile(profile, all_farms):
+        profile_dict = profile.to_dict()
+        profile_dict["farms"] = [
+            {
+                **f.to_dict(),
+                "fields": [
+                    {
+                        **fl.to_dict(),
+                        "plantings": [cp.to_dict() for cp in fl.plantings],
+                        "observations": [ob.to_dict() for ob in fl.observations],
+                    }
+                    for fl in f.fields
+                ],
+            }
+            for f in all_farms
+        ]
+
+        return profile_dict
+
+    def profile_snapshot(self, profile):
+        from sqlalchemy.orm import selectinload
+
+        fields = selectinload(models.Farm.fields)
+        farms = (self.db.query(models.Farm)
+                 .filter(models.Farm.farmer_id == profile.id)
+                 .options(fields.selectinload(models.Field.plantings),
+                          fields.selectinload(models.Field.observations))
+                 .order_by(models.Farm.id).all())
+        return self.serialize_profile(profile, farms)
+
     def update_profile(self, user_id: str, profile_data: dict) -> models.FarmerProfile:
         try:
             profile = self.get_or_create_profile(user_id)
-            for key, val in profile_data.items():
-                if hasattr(profile, key) and val is not None:
-                    setattr(profile, key, val)
-
-            # Sync full_name to User model if updated
-            if "full_name" in profile_data and profile_data["full_name"]:
-                user = self.db.query(models.User).filter(models.User.id == user_id).first()
-                if user:
-                    user.full_name = profile_data["full_name"]
+            account = self.db.get(models.User, user_id)
+            for key in ("phone", "location", "primary_crop"):
+                if key in profile_data:
+                    setattr(profile, key, profile_data[key] or None)
+            for key in ("full_name", "preferred_language", "timezone", "preferred_units"):
+                if profile_data.get(key):
+                    setattr(profile, key, profile_data[key])
+            if account:
+                account.full_name = profile.full_name
+                profile.email = account.email
 
             profile.updated_at = datetime.now(timezone.utc)
             self.db.commit()
@@ -156,19 +191,7 @@ class FarmerRepository:
             total_m2 = models.normalize_area_to_m2(area_val, area_unit)
 
             if boundary_obj:
-                if isinstance(boundary_obj, dict):
-                    boundary_json_str = json.dumps(boundary_obj)
-                    coords = boundary_obj.get("coordinates", [[]])[0]
-                elif isinstance(boundary_obj, str):
-                    boundary_json_str = boundary_obj
-                    try:
-                        parsed = json.loads(boundary_obj)
-                        coords = parsed.get("coordinates", [[]])[0]
-                    except Exception:
-                        coords = []
-                else:
-                    coords = []
-
+                coords, boundary_json_str = geo.extract_linear_ring(boundary_obj)
                 if coords and len(coords) >= 3:
                     calc_m2 = geo.calculate_polygon_area_m2(coords)
                     if calc_m2 > 0:
@@ -243,20 +266,8 @@ class FarmerRepository:
 
             if "boundary_geojson" in field_data:
                 boundary_obj = field_data["boundary_geojson"]
-                if isinstance(boundary_obj, dict):
-                    field.boundary_geojson = json.dumps(boundary_obj)
-                    coords = boundary_obj.get("coordinates", [[]])[0]
-                elif isinstance(boundary_obj, str):
-                    field.boundary_geojson = boundary_obj
-                    try:
-                        parsed = json.loads(boundary_obj)
-                        coords = parsed.get("coordinates", [[]])[0]
-                    except Exception:
-                        coords = []
-                else:
-                    field.boundary_geojson = None
-                    coords = []
-
+                coords, boundary_json_str = geo.extract_linear_ring(boundary_obj)
+                field.boundary_geojson = boundary_json_str
                 if coords and len(coords) >= 3:
                     calc_m2 = geo.calculate_polygon_area_m2(coords)
                     if calc_m2 > 0:
@@ -268,6 +279,8 @@ class FarmerRepository:
                         field.centroid_lat, field.centroid_lng = c_lat, c_lng
                         field.latitude, field.longitude = c_lat, c_lng
                     field.geometry_updated_at = datetime.now(timezone.utc)
+                elif not boundary_json_str:
+                    field.boundary_geojson = None
 
             if ("area_value" in field_data or "area_unit" in field_data) and field.geometry_source != "GEOMETRIC":
                 field.total_area_m2 = models.normalize_area_to_m2(field.area_value, field.area_unit)
@@ -292,6 +305,10 @@ class FarmerRepository:
                 .first()
             )
             if not field:
+                return None
+
+            planting_id = obs_data.get("crop_planting_id")
+            if planting_id is not None and not any(p.id == planting_id for p in field.plantings):
                 return None
 
             obs = models.PlantObservation(
@@ -483,38 +500,56 @@ class FarmIntelligenceService:
     async def get_dashboard(
         self,
         user_id: str,
-        location_override: Optional[Dict[str, Any]] = None,
         farm_id: Optional[int] = None,
+        field_id: Optional[int] = None,
+        location_override: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Aggregate full personalized farm intelligence for the Farm Command Center."""
         profile = self.repo.get_or_create_profile(user_id)
 
-        # Build farms, fields, active crops list
-        farms = self.db.query(models.Farm).filter(models.Farm.farmer_id == profile.id).all()
-        fields: List[models.Field] = []
-        for farm in farms:
-            fields.extend(farm.fields)
+        # Build farms list
+        all_farms = self.db.query(models.Farm).filter(models.Farm.farmer_id == profile.id).all()
+
+        # Select target farm
+        selected_farm: Optional[models.Farm] = None
+        if farm_id:
+            selected_farm = next((f for f in all_farms if f.id == farm_id), None)
+        if not selected_farm and all_farms:
+            selected_farm = all_farms[0]
+
+        # Determine fields to use (belonging to selected farm, or all fields)
+        if selected_farm:
+            fields = list(selected_farm.fields)
+        else:
+            fields = []
+            for f in all_farms:
+                fields.extend(f.fields)
+
+        # Select target field if specified
+        selected_field: Optional[models.Field] = None
+        if field_id:
+            selected_field = next((fl for fl in fields if fl.id == field_id), None)
+        if not selected_field and fields:
+            selected_field = fields[0]
 
         active_crops: List[models.CropPlanting] = []
-        for field in fields:
-            for planting in field.plantings:
+        for fl in fields:
+            for planting in fl.plantings:
                 if planting.status == "ACTIVE":
                     active_crops.append(planting)
 
         # Canonical Farm Location Resolution (never overwrites DB farm record)
-        primary_farm = (
-            next((f for f in farms if f.id == farm_id), farms[0])
-            if farms and farm_id is not None
-            else (farms[0] if farms else None)
-        )
-        lat = primary_farm.latitude if primary_farm else 22.5726
-        lon = primary_farm.longitude if primary_farm else 88.3639
+        # Selected farm location takes precedence for farm weather & intelligence
+        lat = selected_farm.latitude if selected_farm else 22.5726
+        lon = selected_farm.longitude if selected_farm else 88.3639
         location_name = (
-            primary_farm.location_name
-            if primary_farm and primary_farm.location_name
+            selected_farm.location_name
+            if selected_farm and selected_farm.location_name
             else (profile.location if profile.location else "Not Configured")
         )
-        location_source = "FARM_RECORD" if primary_farm else ("REGISTERED_PROFILE" if profile.location else "DEFAULT")
+        location_source = (
+            "FARM_RECORD" if selected_farm else ("REGISTERED_PROFILE" if profile.location else "DEFAULT")
+        )
 
         if location_override and "latitude" in location_override and "longitude" in location_override:
             lat = float(location_override["latitude"])
@@ -528,6 +563,7 @@ class FarmIntelligenceService:
             "longitude": lon,
             "display_name": location_name,
             "source": location_source,
+            "farm_name": selected_farm.farm_name if selected_farm else None,
         }
 
         # Fetch Weather safely
@@ -647,8 +683,8 @@ class FarmIntelligenceService:
 
         # Fetch observations
         obs_records = []
-        for field in fields:
-            for obs in field.observations:
+        for fl in fields:
+            for obs in fl.observations:
                 obs_records.append(obs.to_dict())
 
         # Fetch notification preferences
@@ -667,7 +703,7 @@ class FarmIntelligenceService:
         # Calculate Data Quality & Completeness
         data_quality = self._calculate_data_quality(
             profile,
-            farms,
+            all_farms,
             fields,
             active_crops,
             current_weather,
@@ -675,9 +711,28 @@ class FarmIntelligenceService:
             has_location_override=bool(location_override),
         )
 
-        # Calculate Summaries
-        total_area = sum(f.area_value for f in farms) if farms else 0.0
-        area_unit = farms[0].area_unit if farms else "acre"
+        # Calculate Summaries & Canonical Metrics
+        area_unit = all_farms[0].area_unit if all_farms else "acre"
+        total_area = round(sum(f.total_area_m2 for f in all_farms) / models.normalize_area_to_m2(1, area_unit), 6)
+
+        distinct_crop_fields = len(set(c.field_id for c in active_crops))
+
+        canonical_summary = {
+            "farmCount": len(all_farms),
+            "fieldCount": len(fields),
+            "activeCropCount": len(active_crops),
+            "activeCropFieldCount": distinct_crop_fields,
+            "actionCount": len(action_plan_res.actions),
+        }
+
+        system_status = {
+            "overall": "Operational" if current_weather is not None else "Degraded",
+            "database": "OK",
+            "weather": "OK" if current_weather is not None else "Unavailable",
+            "market": "OK" if market_watch else "Unavailable",
+            "models": "OK",
+            "alerts": "OK",
+        }
 
         today_temp = f"{current_weather.get('temperature', '--')}°C" if current_weather else "N/A"
         today_rain = f"{current_weather.get('precipitation', 0)} mm" if current_weather else "0 mm"
@@ -688,11 +743,10 @@ class FarmIntelligenceService:
         elif any(f.soil_test_available for f in fields):
             soil_status_str = "Soil lab data recorded"
         else:
-            soil_status_str = "Soil test recommended"
-        active_field_ids = {c.field_id for c in active_crops}
+            soil_status_str = "No measured soil test available (Lab test recommended)"
         water_status_str = (
-            f"Monitoring {len(active_field_ids)} active crop field(s)"
-            if active_crops
+            f"{distinct_crop_fields} Active Crop Field{'s' if distinct_crop_fields != 1 else ''}"
+            if distinct_crop_fields > 0
             else "No active crops registered"
         )
         avail_markets = [m for m in market_watch if m.get("available")]
@@ -708,29 +762,19 @@ class FarmIntelligenceService:
         }
 
         # Build profile response dict
-        profile_dict = profile.to_dict()
-        profile_dict["farms"] = [
-            {
-                **f.to_dict(),
-                "fields": [
-                    {
-                        **fl.to_dict(),
-                        "plantings": [cp.to_dict() for cp in fl.plantings],
-                        "observations": [ob.to_dict() for ob in fl.observations],
-                    }
-                    for fl in f.fields
-                ],
-            }
-            for f in farms
-        ]
+        profile_dict = FarmerRepository.serialize_profile(profile, all_farms)
 
         return {
             "farmer": profile_dict,
+            "selected_farm_id": selected_farm.id if selected_farm else None,
+            "selected_field_id": selected_field.id if selected_field else None,
             "location": location_info,
             "total_farm_area": round(total_area, 2),
             "total_farm_area_unit": area_unit,
             "active_crops_count": len(active_crops),
             "fields_count": len(fields),
+            "summary": canonical_summary,
+            "system_status": system_status,
             "today_status": today_status,
             "active_crop_cards": active_crop_cards,
             "weather_impacts": weather_impacts,
@@ -750,6 +794,7 @@ class FarmIntelligenceService:
             "data_quality": data_quality,
             "last_updated": datetime.now(timezone.utc).isoformat(),
         }
+
 
     def _get_field_for_crop(self, crop: models.CropPlanting, fields: List[models.Field]) -> Optional[models.Field]:
         for f in fields:
@@ -1388,19 +1433,29 @@ class FarmIntelligenceService:
             or any(f.location_name and f.location_name.strip() for f in farms)
         )
 
+        # 1. Profile name & contact completeness
         if not has_real_name:
             missing.append("Farmer full name")
         if not has_contact:
-            missing.append("Contact phone or email")
+            missing.append("Farmer phone/email contact details")
+
+        # 2. Location completeness
         if not has_registered_location:
-            missing.append("Registered farm/farmer address")
+            missing.append("Registered farm/farmer residence location")
+
+        # 3. Farm configuration
         if not farms:
             missing.append("Farm profile")
+
+        # 4. Field boundaries & mapping
         if not fields:
-            missing.append("Field records")
+            missing.append("Field boundary records")
+
+        # 5. Crop cultivation
         if not crops:
             missing.append("Active crop cultivation")
 
+        # 6. Soil lab test measurements
         soil_tested = any(f.soil_test_available for f in fields) if fields else False
         has_partial_soil = any(
             f.ph is not None
@@ -1411,7 +1466,16 @@ class FarmIntelligenceService:
             for f in fields
         )
         if not soil_tested:
-            missing.append("Soil test lab measurements")
+            missing.append("Measured soil test lab results")
+
+        # 7. Weather telemetry
+        if not current_wx:
+            missing.append("Live weather telemetry stream")
+
+        # 8. Market tracking
+        has_market = bool(market_watch and any(m.get("available") for m in market_watch))
+        if not has_market:
+            missing.append("Mandi market price tracking")
 
         npk_count = 0
         if fields:
@@ -1432,6 +1496,7 @@ class FarmIntelligenceService:
             bool(crops),
             soil_tested,
             current_wx is not None,
+            has_market,
         ]
         completeness_pct = round((sum(1 for c in checks if c) / len(checks)) * 100.0, 1)
 
@@ -1460,3 +1525,4 @@ class FarmIntelligenceService:
             "profile_completeness_pct": completeness_pct,
             "missing_fields": missing,
         }
+

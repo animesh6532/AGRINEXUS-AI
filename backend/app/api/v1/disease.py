@@ -7,7 +7,9 @@ from ...schemas.disease import DiseasePredictResponse
 from ...services.model_registry import ModelRegistry
 from ...core.config import settings
 
-router = APIRouter(prefix="/disease", tags=["disease"])
+from .activity import AnalysisRoute
+
+router = APIRouter(route_class=AnalysisRoute, prefix="/disease", tags=["disease"])
 
 
 @router.post(

@@ -30,7 +30,11 @@ interface FarmerProfileContextType {
   error: string | null;
 
   fetchProfile: () => Promise<void>;
-  fetchDashboard: (locationOverride?: LocationOverrideParam, farmIdOverride?: number) => Promise<void>;
+  fetchDashboard: (
+    overrideFarmId?: number,
+    overrideFieldId?: number,
+    locationOverride?: LocationOverrideParam
+  ) => Promise<void>;
   saveProfile: (data: Partial<FarmerProfile>) => Promise<void>;
   saveFarm: (data: Partial<FarmRecord>) => Promise<FarmRecord | null>;
   saveField: (data: Partial<FieldRecord> & { farm_id: number }) => Promise<FieldRecord | null>;
@@ -55,10 +59,21 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
   // NEVER currentDeviceLocation, so physical device movement does not overwrite farm intelligence.
   const { selectedFarmLocation } = useLocationContext();
 
-  const userId = user?.id || user?.email || 'default_farmer';
+  const userId = user?.id;
 
   const [farmer, setFarmer] = useState<FarmerProfile | null>(null);
   const [dashboardData, setDashboardData] = useState<FarmDashboardResponse | null>(null);
+
+  const [selectedFarmId, setSelectedFarmId] = useState<number | null>(() => {
+    try {
+      const saved = localStorage.getItem('agrinexus.selected_farm_id.v1.' + userId);
+      return saved ? Number(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [selectedFieldId, setSelectedFieldId] = useState<number | null>(null);
+
   const [selectedFarm, setSelectedFarm] = useState<FarmRecord | null>(null);
   const [selectedField, setSelectedField] = useState<FieldRecord | null>(null);
   const [selectedCrop, setSelectedCrop] = useState<CropPlanting | null>(null);
@@ -94,31 +109,39 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
     selectedFarmLocation?.displayName,
   ]);
 
+  const profileRequest = React.useRef(0);
   const fetchProfile = useCallback(async () => {
+    if (!userId) return;
     try {
+      const id = ++profileRequest.current;
       const data = await api.getFarmerProfile(userId);
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || id !== profileRequest.current) return;
       setFarmer(data);
       if (data?.full_name && data.full_name !== userNameRef.current) {
         updateProfile({ name: data.full_name });
       }
       if (data.farms && data.farms.length > 0) {
-        setSelectedFarm((prev) => {
-          if (!prev) return data.farms[0];
-          return data.farms.find((f: FarmRecord) => f.id === prev.id) || data.farms[0];
-        });
+        const savedFarmId = selectedFarmId;
+        const match =
+          data.farms.find((f: FarmRecord) => f.id === savedFarmId) || data.farms[0];
+        setSelectedFarm(match);
+        setSelectedFarmId(match.id);
       }
     } catch (err: any) {
       console.warn('Failed to fetch farmer profile:', err);
     }
-  }, [userId, updateProfile]);
-
-  const selectedFarmId = selectedFarm?.id;
+  }, [userId, selectedFarmId, updateProfile]);
 
   const fetchDashboard = useCallback(
-    async (locationOverride?: LocationOverrideParam, farmIdOverride?: number) => {
-      const effectiveFarmId = farmIdOverride ?? selectedFarmId;
-      const requestKey = `${userId}|${effectiveFarmId ?? ''}|${locationOverride?.latitude ?? ''}|${locationOverride?.longitude ?? ''}|${locationOverride?.displayName ?? ''}`;
+    async (
+      overrideFarmId?: number,
+      overrideFieldId?: number,
+      locationOverride?: LocationOverrideParam
+    ) => {
+      if (!userId) return;
+      const farmId = overrideFarmId ?? selectedFarmId ?? undefined;
+      const fieldId = overrideFieldId ?? selectedFieldId ?? undefined;
+      const requestKey = `${userId}|${farmId ?? ''}|${fieldId ?? ''}|${locationOverride?.latitude ?? ''}|${locationOverride?.longitude ?? ''}|${locationOverride?.displayName ?? ''}`;
 
       if (inFlightRefreshRef.current && inFlightRefreshRef.current.key === requestKey) {
         return inFlightRefreshRef.current.promise;
@@ -134,7 +157,7 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
           const lon = locationOverride?.longitude;
           const name = locationOverride?.displayName;
 
-          const data = await api.getFarmerDashboard(userId, lat, lon, name, effectiveFarmId);
+          const data = await api.getFarmerDashboard(userId, farmId, fieldId, lat, lon, name);
           if (!isMountedRef.current || currentRequestId !== requestIdRef.current) {
             return;
           }
@@ -145,12 +168,46 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
             if (data.farmer.full_name && data.farmer.full_name !== userNameRef.current) {
               updateProfile({ name: data.farmer.full_name });
             }
-            const loadedFarms: FarmRecord[] = data.farmer.farms || [];
-            setSelectedFarm((prev) => {
-              if (!loadedFarms.length) return null;
-              if (!prev) return loadedFarms[0];
-              return loadedFarms.find((f) => f.id === prev.id) || loadedFarms[0];
-            });
+
+            // Sync selected farm & field entities from dashboard response
+            const returnedFarms: FarmRecord[] = data.farmer.farms || [];
+            if (returnedFarms.length > 0) {
+              const targetFarmId = overrideFarmId ?? data.selected_farm_id ?? farmId;
+              const match =
+                returnedFarms.find((f: FarmRecord) => f.id === targetFarmId) || returnedFarms[0];
+              setSelectedFarm(match);
+              setSelectedFarmId(match.id);
+              try {
+                localStorage.setItem('agrinexus.selected_farm_id.v1.' + userId, String(match.id));
+              } catch {
+                // Ignore
+              }
+
+              if (match.fields && match.fields.length > 0) {
+                const targetFieldId = overrideFieldId ?? data.selected_field_id ?? fieldId;
+                const fieldMatch =
+                  match.fields.find((fl: FieldRecord) => fl.id === targetFieldId) || match.fields[0];
+                setSelectedField(fieldMatch);
+                setSelectedFieldId(fieldMatch.id);
+                const plantings: CropPlanting[] = fieldMatch.plantings ?? [];
+                setSelectedCrop(
+                  (previous) =>
+                    plantings.find((c) => c.id === previous?.id) ??
+                    plantings.find((c) => c.status === 'ACTIVE') ??
+                    null
+                );
+              } else {
+                setSelectedCrop(null);
+                setSelectedField(null);
+                setSelectedFieldId(null);
+              }
+            } else {
+              setSelectedFarm(null);
+              setSelectedCrop(null);
+              setSelectedFarmId(null);
+              setSelectedField(null);
+              setSelectedFieldId(null);
+            }
           }
         } catch (err: any) {
           if (!isMountedRef.current || currentRequestId !== requestIdRef.current) return;
@@ -170,11 +227,12 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
       inFlightRefreshRef.current = { key: requestKey, promise };
       return promise;
     },
-    [userId, selectedFarmId, updateProfile]
+    [userId, selectedFarmId, selectedFieldId, updateProfile]
   );
 
   // Reset state ONLY when user identity changes; otherwise refresh seamlessly in background
   useEffect(() => {
+    if (!userId) return;
     const userChanged = prevUserIdRef.current !== null && prevUserIdRef.current !== userId;
     const isInitialMount = prevUserIdRef.current === null;
     prevUserIdRef.current = userId;
@@ -185,24 +243,66 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
       setSelectedFarm(null);
       setSelectedField(null);
       setSelectedCrop(null);
+      setSelectedFieldId(null);
+      let restoredFarmId: number | null = null;
+      try {
+        const saved = localStorage.getItem('agrinexus.selected_farm_id.v1.' + userId);
+        restoredFarmId = saved ? Number(saved) : null;
+      } catch {
+        restoredFarmId = null;
+      }
+      setSelectedFarmId(restoredFarmId);
       setIsLoading(true);
     } else if (isInitialMount) {
       setIsLoading(true);
     }
 
-    fetchDashboard(currentFarmLocOverride);
+    void fetchDashboard(undefined, undefined, currentFarmLocOverride);
   }, [userId, currentFarmLocOverride, fetchDashboard]);
+
+  const handleSelectFarm = useCallback(
+    (farm: FarmRecord | null) => {
+      setSelectedFarm(farm);
+      const farmId = farm ? farm.id : null;
+      setSelectedFarmId(farmId);
+      setSelectedFieldId(null);
+      if (userId) {
+        try {
+          if (farmId) {
+            localStorage.setItem('agrinexus.selected_farm_id.v1.' + userId, String(farmId));
+          } else {
+            localStorage.removeItem('agrinexus.selected_farm_id.v1.' + userId);
+          }
+        } catch {
+          // Ignore
+        }
+      }
+      void fetchDashboard(farmId || undefined, undefined, currentFarmLocOverride);
+    },
+    [userId, fetchDashboard, currentFarmLocOverride]
+  );
+
+  const handleSelectField = useCallback(
+    (field: FieldRecord | null) => {
+      setSelectedField(field);
+      const fieldId = field ? field.id : null;
+      setSelectedFieldId(fieldId);
+      void fetchDashboard(selectedFarmId || undefined, fieldId || undefined, currentFarmLocOverride);
+    },
+    [fetchDashboard, selectedFarmId, currentFarmLocOverride]
+  );
 
   const saveProfile = useCallback(
     async (data: Partial<FarmerProfile>) => {
       setIsRefreshing(true);
       try {
         const updated = await api.updateFarmerProfile(data, userId);
+        ++profileRequest.current;
         setFarmer(updated);
         if (updated?.full_name && updated.full_name !== userNameRef.current) {
           updateProfile({ name: updated.full_name });
         }
-        await fetchDashboard(currentFarmLocOverride);
+        await fetchDashboard(undefined, undefined, currentFarmLocOverride);
       } catch (err: any) {
         setError(err.message || 'Failed to save farmer profile.');
         throw err;
@@ -224,7 +324,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
           result = await api.createFarm(data, userId);
         }
         setSelectedFarm(result);
-        await fetchDashboard(currentFarmLocOverride, result.id);
+        setSelectedFarmId(result.id);
+        await fetchDashboard(result.id, undefined, currentFarmLocOverride);
         return result;
       } catch (err: any) {
         setError(err.message || 'Failed to save farm.');
@@ -247,7 +348,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
           result = await api.createField(data, userId);
         }
         setSelectedField(result);
-        await fetchDashboard(currentFarmLocOverride);
+        setSelectedFieldId(result.id);
+        await fetchDashboard(undefined, result.id, currentFarmLocOverride);
         return result;
       } catch (err: any) {
         setError(err.message || 'Failed to save field.');
@@ -270,7 +372,7 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
           result = await api.createCrop(data, userId);
         }
         setSelectedCrop(result);
-        await fetchDashboard(currentFarmLocOverride);
+        await fetchDashboard(undefined, undefined, currentFarmLocOverride);
         return result;
       } catch (err: any) {
         setError(err.message || 'Failed to save crop planting.');
@@ -287,8 +389,13 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
       setIsRefreshing(true);
       try {
         await api.deleteFarm(farmId, userId);
-        if (selectedFarmId === farmId) setSelectedFarm(null);
-        await fetchDashboard(currentFarmLocOverride);
+        if (selectedFarmId === farmId) {
+          setSelectedFarm(null);
+          setSelectedFarmId(null);
+          setSelectedField(null);
+          setSelectedFieldId(null);
+        }
+        await fetchDashboard(undefined, undefined, currentFarmLocOverride);
         return true;
       } catch (err: any) {
         setError(err.message || 'Failed to delete farm.');
@@ -306,7 +413,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         await api.deleteField(fieldId, userId);
         setSelectedField((prev) => (prev?.id === fieldId ? null : prev));
-        await fetchDashboard(currentFarmLocOverride);
+        setSelectedFieldId((prev) => (prev === fieldId ? null : prev));
+        await fetchDashboard(undefined, undefined, currentFarmLocOverride);
         return true;
       } catch (err: any) {
         setError(err.message || 'Failed to delete field.');
@@ -324,7 +432,7 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         await api.deleteCrop(cropId, userId);
         setSelectedCrop((prev) => (prev?.id === cropId ? null : prev));
-        await fetchDashboard(currentFarmLocOverride);
+        await fetchDashboard(undefined, undefined, currentFarmLocOverride);
         return true;
       } catch (err: any) {
         setError(err.message || 'Failed to delete crop planting.');
@@ -340,7 +448,7 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
     async (actionId: string | number, status: string = 'DONE'): Promise<boolean> => {
       try {
         await api.completeActionItem(String(actionId), status, userId);
-        await fetchDashboard(currentFarmLocOverride);
+        await fetchDashboard(undefined, undefined, currentFarmLocOverride);
         return true;
       } catch (err: any) {
         console.error('Failed to complete action item:', err);
@@ -354,7 +462,7 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
     async (data: any): Promise<any> => {
       try {
         const res = await api.createObservation(data, userId);
-        await fetchDashboard(currentFarmLocOverride);
+        await fetchDashboard(undefined, undefined, currentFarmLocOverride);
         return res;
       } catch (err: any) {
         console.error('Failed to save plant observation:', err);
@@ -368,7 +476,7 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
     async (prefs: any): Promise<any> => {
       try {
         const res = await api.updateNotificationPreferences(prefs, userId);
-        await fetchDashboard(currentFarmLocOverride);
+        await fetchDashboard(undefined, undefined, currentFarmLocOverride);
         return res;
       } catch (err: any) {
         console.error('Failed to save notification preferences:', err);
@@ -379,8 +487,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const refreshIntelligence = useCallback(async () => {
-    await fetchDashboard(currentFarmLocOverride);
-  }, [fetchDashboard, currentFarmLocOverride]);
+    await fetchDashboard(selectedFarmId || undefined, selectedFieldId || undefined, currentFarmLocOverride);
+  }, [fetchDashboard, selectedFarmId, selectedFieldId, currentFarmLocOverride]);
 
   const farms = useMemo(() => farmer?.farms || [], [farmer]);
   const fields: FieldRecord[] = useMemo(() => farms.flatMap((f) => f.fields || []), [farms]);
@@ -414,8 +522,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
       completeAction,
       saveObservation,
       saveNotificationPreferences,
-      selectFarm: setSelectedFarm,
-      selectField: setSelectedField,
+      selectFarm: handleSelectFarm,
+      selectField: handleSelectField,
       selectCrop: setSelectedCrop,
       refreshIntelligence,
     }),
@@ -443,6 +551,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
       completeAction,
       saveObservation,
       saveNotificationPreferences,
+      handleSelectFarm,
+      handleSelectField,
       refreshIntelligence,
     ]
   );

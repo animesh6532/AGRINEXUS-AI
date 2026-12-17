@@ -225,6 +225,14 @@ class FarmingAssistantService:
                 ]
                 self.embedder.fit_fallback_corpus(corpus)
 
+            # Preserve rare crop and symptom terms without a dense vocabulary cap.
+            from sklearn.feature_extraction.text import TfidfVectorizer
+            self._questions = TfidfVectorizer(stop_words="english", sublinear_tf=True)
+            if self._record_cache:
+                self._question_vectors = self._questions.fit_transform(
+                    self._normalize_question(r["question"]) for r in self._record_cache
+                )
+
             # Generate and cache embeddings
             if self._record_cache:
                 texts = [
@@ -319,6 +327,10 @@ class FarmingAssistantService:
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
 
+    @staticmethod
+    def _normalize_question(text: str) -> str:
+        return re.sub(r"\bpaddy\b", "rice", text.lower())
+
     def search_knowledge_base(
         self,
         query: str,
@@ -342,6 +354,17 @@ class FarmingAssistantService:
 
         # Cosine similarity via dot product (both vectors are L2-normalized)
         scores = np.dot(self._embedding_matrix, q_vec)
+
+        normalized = self._normalize_question(query)
+        query_terms = self._questions.transform([normalized])
+        question_scores = (self._question_vectors @ query_terms.T).toarray().ravel()
+        # Do not promote single-word overlaps to confident answers.
+        overlap = self._question_vectors.sign() @ query_terms.sign().T
+        combined = np.maximum(scores, np.where(overlap.toarray().ravel() >= 2, question_scores, 0))
+        scores = np.clip(combined, 0, 0.999999)
+        for i, row in enumerate(self._record_cache):
+            if row["question"].strip().casefold() == query.strip().casefold():
+                scores[i] = 1.0
 
         # Rank indices
         ranked_indices = np.argsort(scores)[::-1]

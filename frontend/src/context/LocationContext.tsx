@@ -7,10 +7,7 @@ import {
 } from '../types/location';
 import { locationService } from '../services/location';
 
-const LEGACY_STORAGE_KEY = 'agrinexus.location.v1';
-const FARM_STORAGE_KEY = 'agrinexus.farm_location.v1';
-const LAST_KNOWN_DEVICE_KEY = 'agrinexus.last_known_device_location.v1';
-const RECENT_KEY = 'agrinexus.recent_locations.v1';
+const UNSCOPED_LEGACY_STORAGE_KEY = 'agrinexus.location.v1';
 
 function isValidUserLocation(obj: any): obj is UserLocation {
   if (!obj || typeof obj !== 'object') return false;
@@ -47,40 +44,70 @@ function readStoredLocation(key: string): UserLocation | null {
   return null;
 }
 
-function loadInitialLocations(): {
-  farmLocation: UserLocation | null;
-  lastKnownDevice: UserLocation | null;
-} {
-  let farmLocation = readStoredLocation(FARM_STORAGE_KEY);
-  let lastKnownDevice = readStoredLocation(LAST_KNOWN_DEVICE_KEY);
-
-  // One-time clean migration from legacy single-key storage (agrinexus.location.v1).
-  // Old GPS readings ('device') are moved strictly to lastKnownDeviceLocation so
-  // an outdated device fix (e.g. from another city) is never treated as current or farm address.
+function migrateLegacyKey(
+  legacyKey: string,
+  farmStorageKey: string,
+  lastKnownDeviceKey: string,
+  currentFarm: UserLocation | null,
+  currentLastKnown: UserLocation | null
+): { farmLocation: UserLocation | null; lastKnownDevice: UserLocation | null } {
+  let farmLocation = currentFarm;
+  let lastKnownDevice = currentLastKnown;
   try {
-    const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+    const legacyRaw = localStorage.getItem(legacyKey);
     if (legacyRaw) {
       const legacy = JSON.parse(legacyRaw);
       if (isValidUserLocation(legacy)) {
         if (legacy.source === 'device') {
           if (!lastKnownDevice) {
             lastKnownDevice = legacy;
-            localStorage.setItem(LAST_KNOWN_DEVICE_KEY, JSON.stringify(legacy));
+            localStorage.setItem(lastKnownDeviceKey, JSON.stringify(legacy));
           }
         } else if (!farmLocation) {
           farmLocation = legacy;
-          localStorage.setItem(FARM_STORAGE_KEY, JSON.stringify(legacy));
+          localStorage.setItem(farmStorageKey, JSON.stringify(legacy));
         }
       }
-      localStorage.removeItem(LEGACY_STORAGE_KEY);
+      localStorage.removeItem(legacyKey);
     }
   } catch {
     try {
-      localStorage.removeItem(LEGACY_STORAGE_KEY);
+      localStorage.removeItem(legacyKey);
     } catch {
       // Ignore
     }
   }
+  return { farmLocation, lastKnownDevice };
+}
+
+function loadInitialLocations(
+  farmStorageKey: string,
+  lastKnownDeviceKey: string,
+  scopedLegacyKey: string
+): {
+  farmLocation: UserLocation | null;
+  lastKnownDevice: UserLocation | null;
+} {
+  let farmLocation = readStoredLocation(farmStorageKey);
+  let lastKnownDevice = readStoredLocation(lastKnownDeviceKey);
+
+  // One-time clean migration from legacy single-key storage.
+  // Old GPS readings ('device') are moved strictly to lastKnownDeviceLocation so
+  // an outdated device fix (e.g. from another city) is never treated as current or farm address.
+  ({ farmLocation, lastKnownDevice } = migrateLegacyKey(
+    scopedLegacyKey,
+    farmStorageKey,
+    lastKnownDeviceKey,
+    farmLocation,
+    lastKnownDevice
+  ));
+  ({ farmLocation, lastKnownDevice } = migrateLegacyKey(
+    UNSCOPED_LEGACY_STORAGE_KEY,
+    farmStorageKey,
+    lastKnownDeviceKey,
+    farmLocation,
+    lastKnownDevice
+  ));
 
   return { farmLocation, lastKnownDevice };
 }
@@ -127,10 +154,18 @@ interface LocationContextType {
 
 const LocationContext = createContext<LocationContextType | undefined>(undefined);
 
-export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const LocationProvider: React.FC<{ children: React.ReactNode; account?: string }> = ({
+  children,
+  account = 'guest',
+}) => {
+  const LEGACY_STORAGE_KEY = 'agrinexus.location.v1.' + account;
+  const FARM_STORAGE_KEY = 'agrinexus.farm_location.v1.' + account;
+  const LAST_KNOWN_DEVICE_KEY = 'agrinexus.last_known_device_location.v1.' + account;
+  const RECENT_KEY = 'agrinexus.recent_locations.v1.' + account;
+
   const initialRef = useRef<{ farmLocation: UserLocation | null; lastKnownDevice: UserLocation | null } | null>(null);
   if (initialRef.current === null) {
-    initialRef.current = loadInitialLocations();
+    initialRef.current = loadInitialLocations(FARM_STORAGE_KEY, LAST_KNOWN_DEVICE_KEY, LEGACY_STORAGE_KEY);
   }
 
   // 1. Selected Farm / Field Location (never overwritten silently by device GPS)
@@ -179,7 +214,8 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const geoInFlightRef = useRef<Promise<UserLocation | null> | null>(null);
   const autoGeoCheckedRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
-
+  // Request sequence counter to guard against out-of-order async race conditions in picker lookups
+  const requestSeqRef = useRef<number>(0);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -297,7 +333,7 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       geoInFlightRef.current = promise;
       return promise;
     },
-    []
+    [LAST_KNOWN_DEVICE_KEY]
   );
 
   // Explicit helper for verifying Current Device Location without altering Selected Farm Location or picker pending state
@@ -398,8 +434,7 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       return updated;
     });
-  }, []);
-
+  }, [FARM_STORAGE_KEY, RECENT_KEY]);
   // Search locations helper
   const searchLocations = useCallback(async (query: string, signal?: AbortSignal): Promise<LocationSearchResult[]> => {
     return locationService.searchLocations(query, signal);
@@ -407,26 +442,39 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Select search result -> retrieves full feature & updates pending location
   const selectSearchResult = useCallback(async (result: LocationSearchResult): Promise<UserLocation | null> => {
+    requestSeqRef.current += 1;
+    const seq = requestSeqRef.current;
+
     setIsLoading(true);
     setError(null);
     try {
       const fullLoc = await locationService.retrieveLocation(result);
+      if (seq !== requestSeqRef.current) return null;
+
       setPendingLocation(fullLoc);
       return fullLoc;
     } catch (err: any) {
+      if (seq !== requestSeqRef.current) return null;
       setError(err.message || 'Failed to retrieve selected location details.');
       return null;
     } finally {
-      setIsLoading(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
   // Select map coordinates -> reverse geocodes & updates pending location
   const selectMapLocation = useCallback(async (latitude: number, longitude: number): Promise<UserLocation | null> => {
+    requestSeqRef.current += 1;
+    const seq = requestSeqRef.current;
+
     setIsLoading(true);
     setError(null);
     try {
       const geocoded = await locationService.reverseGeocode(latitude, longitude);
+      if (seq !== requestSeqRef.current) return null;
+
       const newLoc: UserLocation = {
         latitude,
         longitude,
@@ -443,6 +491,8 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setPendingLocation(newLoc);
       return newLoc;
     } catch {
+      if (seq !== requestSeqRef.current) return null;
+
       const fallbackLoc: UserLocation = {
         latitude,
         longitude,
@@ -453,7 +503,9 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setPendingLocation(fallbackLoc);
       return fallbackLoc;
     } finally {
-      setIsLoading(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -470,10 +522,11 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     try {
       localStorage.removeItem(FARM_STORAGE_KEY);
       localStorage.removeItem(LEGACY_STORAGE_KEY);
+      localStorage.removeItem(UNSCOPED_LEGACY_STORAGE_KEY);
     } catch {
       // Ignore
     }
-  }, []);
+  }, [FARM_STORAGE_KEY, LEGACY_STORAGE_KEY]);
 
   const clearRecentLocations = useCallback(() => {
     setRecentLocations([]);
@@ -482,7 +535,7 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {
       // Ignore
     }
-  }, []);
+  }, [RECENT_KEY]);
 
   const openPicker = useCallback(() => {
     setPendingLocation(selectedFarmLocation);

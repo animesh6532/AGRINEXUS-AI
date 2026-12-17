@@ -1,13 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
-  Activity,
   Layers,
   Sprout,
   Database,
   ShieldAlert,
   MapPin,
-  RefreshCw,
-  AlertTriangle,
   CloudSun,
   Droplets,
   Bug,
@@ -22,12 +19,8 @@ import {
   MessageSquare,
   FlaskConical,
   Bell,
-  Sliders,
   Camera,
-  CheckCircle2,
   X,
-  Compass,
-  Save,
   LocateFixed,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -46,8 +39,11 @@ import { RiskOpportunityCenter } from '../components/intelligence/RiskOpportunit
 import { PersonalizedActionPlan } from '../components/intelligence/PersonalizedActionPlan';
 import { SmartAlertCenter } from '../components/intelligence/SmartAlertCenter';
 import { NotificationPreferencesModal } from '../components/settings/NotificationPreferencesModal';
+import { EditProfileModal, languageLabels } from '../components/settings/EditProfileModal';
+import { FarmSelectorModal } from '../components/location/FarmSelectorModal';
 import { api } from '../services/api';
 import { locationService } from '../services/location';
+
 
 export const ProfilePage: React.FC = () => {
   const navigate = useNavigate();
@@ -88,14 +84,17 @@ export const ProfilePage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<
     'overview' | 'farms' | 'crops' | 'soil' | 'water' | 'risks' | 'actions' | 'alerts' | 'settings'
-  >('overview');
+  >('settings');
 
   // Modals & Drawers
+  const [showEditProfileModal, setShowEditProfileModal] = useState(false);
   const [showFarmModal, setShowFarmModal] = useState(false);
   const [showFieldModal, setShowFieldModal] = useState(false);
   const [showCropModal, setShowCropModal] = useState(false);
   const [showObservationModal, setShowObservationModal] = useState(false);
   const [showNotifModal, setShowNotifModal] = useState(false);
+  const [showFarmSelectorModal, setShowFarmSelectorModal] = useState(false);
+
 
   // Editing state objects
   const [editingFarm, setEditingFarm] = useState<any>(null);
@@ -111,40 +110,6 @@ export const ProfilePage: React.FC = () => {
   const [obsImagePreview, setObsImagePreview] = useState<string | null>(null);
   const [obsAnalyzing, setObsAnalyzing] = useState(false);
   const [obsAiResult, setObsAiResult] = useState<any>(null);
-
-  // Settings State
-  const [profileName, setProfileName] = useState(farmer?.full_name || user?.name || 'Farmer');
-  const [profilePhone, setProfilePhone] = useState(farmer?.phone || '');
-  const [profileLocation, setProfileLocation] = useState(farmer?.location || '');
-  const [profileLang, setProfileLang] = useState(farmer?.preferred_language || 'en');
-  const [profileTz, setProfileTz] = useState(farmer?.timezone || 'Asia/Kolkata');
-  const [profileUnits, setProfileUnits] = useState(farmer?.preferred_units || 'acre');
-  const [savedNotice, setSavedNotice] = useState(false);
-
-  useEffect(() => {
-    if (farmer) {
-      setProfileName(farmer.full_name);
-      setProfilePhone(farmer.phone || '');
-      setProfileLocation(farmer.location || '');
-      setProfileLang(farmer.preferred_language || 'en');
-      setProfileTz(farmer.timezone || 'Asia/Kolkata');
-      setProfileUnits(farmer.preferred_units || 'acre');
-    }
-  }, [farmer]);
-
-  const handleProfileSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await saveProfile({
-      full_name: profileName,
-      phone: profilePhone,
-      location: profileLocation.trim() || undefined,
-      preferred_language: profileLang,
-      timezone: profileTz,
-      preferred_units: profileUnits,
-    });
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 3000);
-  };
 
   const handleRecommendCropForField = (field: any) => {
     navigate('/crop', {
@@ -198,18 +163,17 @@ export const ProfilePage: React.FC = () => {
     try {
       await saveObservation({
         field_id: Number(obsFieldId),
-        crop_id: Number(obsCropId),
-        observation_type: obsType,
-        notes: obsNotes,
-        ai_disease_result: obsAiResult ? JSON.stringify(obsAiResult) : null,
+        crop_planting_id: Number(obsCropId),
+        notes: [obsType, obsNotes].filter(Boolean).join(" - "),
+        disease_result: obsAiResult ? JSON.stringify(obsAiResult) : null,
       });
       setShowObservationModal(false);
       setObsNotes('');
       setObsImageFile(null);
       setObsImagePreview(null);
       setObsAiResult(null);
-    } catch (err: any) {
-      console.error('Error saving observation:', err);
+    } catch {
+      setObsError('Could not save observation. Check the field and crop.');
     }
   };
 
@@ -224,7 +188,6 @@ export const ProfilePage: React.FC = () => {
 
   const hasSoilLabData = fields.some((f) => f.soil_test_available);
   const resolvedActions = dashboardData?.actions || dashboardData?.action_plan?.actions || [];
-  const totalActionsCount = dashboardData?.action_plan?.total_actions ?? resolvedActions.length;
   const resolvedRisks =
     dashboardData?.risks ||
     dashboardData?.risks_and_opportunities?.risks ||
@@ -241,218 +204,153 @@ export const ProfilePage: React.FC = () => {
     [];
   const resolvedAlerts = dashboardData?.alerts || dashboardData?.dispatched_alerts || [];
 
+  const farmerName = farmer?.full_name || user?.name || 'Farmer';
+  const owner = farms.find((f) => f.id === editingField?.farm_id) ?? selectedFarm ?? farms[0];
+  const reports = ['overview', 'soil', 'water', 'risks', 'actions', 'alerts'] as const;
+  const [notice, setNotice] = useState('');
+  const [obsError, setObsError] = useState('');
+
   // Genuine initial loading state only (never replace page on background refreshes)
-  if (isLoading && !dashboardData) {
+  if (isLoading && !dashboardData && !farmer) {
     return (
-      <div className="space-y-8">
-        <div className="p-6 md:p-8 rounded-3xl bg-[#0B1C10] text-[#FAFBF7] border border-white/10 shadow-2xl space-y-6">
-          <Skeleton className="h-6 w-52 bg-white/10" />
-          <Skeleton className="h-10 w-80 bg-white/15" />
-          <div className="flex gap-3">
-            <Skeleton className="h-7 w-24 bg-white/10" />
-            <Skeleton className="h-7 w-28 bg-white/10" />
-            <Skeleton className="h-7 w-24 bg-white/10" />
+      <div className="space-y-6">
+        <div className="flex items-center gap-4">
+          <Skeleton className="size-14 rounded-full" />
+          <div className="space-y-2">
+            <Skeleton className="h-6 w-48" />
+            <Skeleton className="h-4 w-36" />
           </div>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[0, 1, 2, 3].map((i) => (
-            <GlassCard key={i} variant="solid" className="p-5 space-y-3">
-              <Skeleton className="h-4 w-24" />
-              <Skeleton className="h-6 w-40" />
-              <Skeleton className="h-3 w-32" />
-            </GlassCard>
-          ))}
+        <div className="grid items-start gap-5 lg:grid-cols-[1.35fr_1fr]">
+          <GlassCard variant="solid" className="p-6 space-y-4">
+            <Skeleton className="h-5 w-36" />
+            <Skeleton className="h-24 w-full" />
+          </GlassCard>
+          <GlassCard variant="solid" className="p-6 space-y-4">
+            <Skeleton className="h-5 w-28" />
+            <Skeleton className="h-24 w-full" />
+          </GlassCard>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-8 selection:bg-[#D4E768] selection:text-[#0B1C10]">
-      {/*
-        CRITICAL MANDATE (Phase 1 & Phase 52):
-        NO WELCOME GREETINGS ("Hello Animesh", "Welcome back", etc.)
-        Page starts immediately with FARM COMMAND CENTER operational banner.
-      */}
-      <div className="p-6 md:p-8 rounded-3xl bg-[#0B1C10] text-[#FAFBF7] border border-white/10 shadow-2xl space-y-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="space-y-3">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#D4E768]/15 border border-[#D4E768]/30 text-[#D4E768] text-xs font-mono font-bold uppercase tracking-wider">
-              <Compass className="w-3.5 h-3.5" /> FARM CENTRAL OPERATING SYSTEM
-            </div>
-            <h1 className="text-3xl md:text-4xl font-extrabold font-editorial tracking-tight text-white">
-              FARM COMMAND CENTER
-            </h1>
-
-            {/* Quick Metrics Badges Bar */}
-            <div className="flex flex-wrap items-center gap-2 text-xs font-bold pt-1">
-              <span className="px-3 py-1 rounded-xl bg-white/10 text-white border border-white/15">
-                {dashboardData?.fields_count ?? fields.length} Field{(dashboardData?.fields_count ?? fields.length) !== 1 ? 's' : ''}
-              </span>
-              <span className="px-3 py-1 rounded-xl bg-[#D4E768]/20 text-[#D4E768] border border-[#D4E768]/30">
-                {dashboardData?.active_crops_count ?? activeCrops.length} Active Crop{(dashboardData?.active_crops_count ?? activeCrops.length) !== 1 ? 's' : ''}
-              </span>
-              <span className="px-3 py-1 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-400/30 flex items-center gap-1">
-                <CloudSun className="w-3.5 h-3.5" /> Weather Watch
-              </span>
-              <span className="px-3 py-1 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-400/30 flex items-center gap-1">
-                <Activity className="w-3.5 h-3.5" /> {totalActionsCount} Actions
-              </span>
-            </div>
-          </div>
-
-          <div className="flex flex-col items-start lg:items-end gap-3">
-            {/* Independent Location Readouts: Current Device vs Selected Farm */}
-            <div className="flex flex-col gap-2 w-full lg:w-auto">
-              {/* 1. Current Device Location */}
-              <div className="flex items-center justify-between gap-2 text-xs bg-white/5 px-3.5 py-2 rounded-2xl border border-white/10 text-white/90">
-                <div className="flex items-center gap-2 min-w-0">
-                  <LocateFixed
-                    className={`w-4 h-4 shrink-0 ${
-                      isLocatingDevice
-                        ? 'animate-spin text-emerald-400'
-                        : currentDeviceLocation
-                        ? 'text-emerald-400'
-                        : 'text-amber-400'
-                    }`}
-                  />
-                  <div className="min-w-0">
-                    <span className="text-[10px] uppercase tracking-wider text-white/50 block leading-none">
-                      {currentDeviceLocation
-                        ? 'Current Location (GPS Verified)'
-                        : lastKnownDeviceLocation
-                        ? 'Last Known Device Location'
-                        : 'Current Device Location'}
-                    </span>
-                    <span className="font-semibold truncate block max-w-[230px]">
-                      {isLocatingDevice
-                        ? 'Detecting device location...'
-                        : currentDeviceLocation
-                        ? currentDeviceLocation.displayName
-                        : lastKnownDeviceLocation
-                        ? lastKnownDeviceLocation.displayName
-                        : deviceLocationStatus === 'denied'
-                        ? 'Permission blocked — use manual selection'
-                        : 'Unavailable — click Detect'}
-                    </span>
-                  </div>
+    <div className="space-y-6 text-[#142d1c]">
+      <header className="flex flex-wrap items-center gap-4">
+        <div aria-hidden className="grid size-14 place-items-center rounded-full bg-[#183d26] text-xl font-semibold text-[#e1ef98]">
+          {farmerName.trim().split(/\s+/).slice(0,2).map(part => part[0]).join('').toUpperCase()}
+        </div>
+        <div className="min-w-0 flex-1 basis-44 break-words">
+          <h1 className="text-2xl font-semibold tracking-tight">{farmerName}</h1>
+          <p className="text-sm text-[#536056]">{user?.email || farmer?.email}</p>
+        </div>
+        <Button variant="lime" disabled={!farmer} onClick={() => { setNotice(''); setShowEditProfileModal(true); }}>Edit profile</Button>
+      </header>
+      <nav aria-label="Farmer profile" className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[#dbe3d8] text-sm font-semibold">
+        {(['settings','farms','crops'] as const).map((tab,i) => (
+          <button key={tab} aria-current={activeTab === tab ? 'page' : undefined}
+            className="border-b-2 border-transparent py-3 text-[#647167] aria-[current=page]:border-[#28613b] aria-[current=page]:text-[#205632]"
+            onClick={() => setActiveTab(tab)}>{['Profile','Farms & fields','Crops'][i]}</button>
+        ))}
+        <select aria-label="Farm reports" className="rounded-lg bg-transparent py-2 sm:ml-auto"
+          value={reports.find(r => r === activeTab) || ''} onChange={e => setActiveTab(e.target.value as typeof activeTab)}>
+          <option disabled value="">Reports</option>
+          {reports.map(r => <option key={r} value={r}>{r[0].toUpperCase()+r.slice(1)}</option>)}
+        </select>
+      </nav>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {notice && <p role="status" className="text-sm text-green-800">{notice}</p>}
+      {activeTab === 'settings' && (
+        <div className="grid items-start gap-5 lg:grid-cols-[1.35fr_1fr]">
+          <section className="rounded-2xl border border-[#dfe6dc] bg-white p-5 sm:p-7">
+            <h2 className="text-lg font-semibold">Farmer details</h2>
+            {!farmer ? <p role="status">{isLoading ? 'Loading profile...' : 'Profile unavailable'}</p> :
+              <dl className="mt-5 grid gap-6 sm:grid-cols-2">
+                {[
+                  ['Phone',farmer.phone],['Location',farmer.location],['Primary crop',farmer.primary_crop],
+                  ['Area unit',farmer.preferred_units === 'm2' ? 'Square metres' : farmer.preferred_units],
+                  ['Language',languageLabels[farmer.preferred_language] || farmer.preferred_language],
+                  ['Time zone',farmer.timezone],
+                ].map(([label,value]) => <div key={label} className="min-w-0">
+                  <dt className="text-sm text-[#647167]">{label}</dt>
+                  <dd className="mt-1 break-words font-medium">{value || 'Not set'}</dd>
+                </div>)}
+              </dl>}
+            <div className="mt-6 grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-[#dfe6dc] bg-[#f8faf6] p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#536056] flex items-center gap-1.5">
+                    <LocateFixed className={`w-3.5 h-3.5 ${currentDeviceLocation ? 'text-emerald-600' : 'text-amber-600'}`} />
+                    {currentDeviceLocation
+                      ? 'Current device location'
+                      : lastKnownDeviceLocation
+                      ? 'Last known device location'
+                      : 'Current device location'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => detectCurrentDeviceLocation({ forceFresh: true })}
+                    disabled={isLocatingDevice}
+                    title={deviceLocationError || 'Verify current physical device location'}
+                    className="text-xs font-semibold text-[#29613a] hover:underline disabled:opacity-50"
+                  >
+                    {isLocatingDevice ? 'Detecting...' : currentDeviceLocation ? 'Re-detect' : 'Detect GPS'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => detectCurrentDeviceLocation({ forceFresh: true })}
-                  disabled={isLocatingDevice}
-                  className="text-[#D4E768] hover:underline font-bold text-[11px] ml-2 shrink-0 disabled:opacity-50"
-                  title={deviceLocationError || 'Verify current physical device location'}
-                >
-                  {isLocatingDevice ? 'Locating...' : currentDeviceLocation ? 'Re-detect' : 'Detect'}
-                </button>
+                <p className="text-sm font-medium break-words">
+                  {isLocatingDevice
+                    ? 'Detecting device location...'
+                    : currentDeviceLocation
+                    ? currentDeviceLocation.displayName
+                    : lastKnownDeviceLocation
+                    ? `Last known: ${lastKnownDeviceLocation.displayName}`
+                    : deviceLocationStatus === 'denied'
+                    ? 'Permission blocked'
+                    : 'Not verified'}
+                </p>
               </div>
-
-              {/* 2. Selected Farm Location */}
-              <div className="flex items-center justify-between gap-2 text-xs bg-white/5 px-3.5 py-2 rounded-2xl border border-white/10 text-white/90">
-                <div className="flex items-center gap-2 min-w-0">
-                  <MapPin className="w-4 h-4 text-[#D4E768] shrink-0" />
-                  <div className="min-w-0">
-                    <span className="text-[10px] uppercase tracking-wider text-white/50 block leading-none">
-                      Selected Farm Location
-                    </span>
-                    <span className="font-semibold truncate block max-w-[230px]">{selectedFarmDisplayName}</span>
-                  </div>
+              <div className="rounded-xl border border-[#dfe6dc] bg-[#f8faf6] p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#536056] flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-[#29613a]" />
+                    Selected farm location
+                  </span>
+                  <button type="button" onClick={openPicker} className="text-xs font-semibold text-[#29613a] hover:underline">
+                    Change
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={openPicker}
-                  className="text-[#D4E768] hover:underline font-bold text-[11px] ml-2 shrink-0"
-                >
-                  Change
-                </button>
+                <p className="text-sm font-medium break-words">{selectedFarmDisplayName}</p>
               </div>
             </div>
-
-            <div className="flex items-center gap-2">
-              <Button
-                onClick={() => setShowNotifModal(true)}
-                variant="secondary"
-                size="sm"
-                icon={<Bell className="w-4 h-4 text-[#D4E768]" />}
-              >
-                Preferences
-              </Button>
-              <Button
-                onClick={() => refreshIntelligence()}
-                variant="lime"
-                size="sm"
-                disabled={isRefreshing}
-                icon={<RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />}
-              >
-                {isRefreshing ? 'Refreshing...' : 'Refresh'}
-              </Button>
+            <div className="mt-7 flex flex-wrap items-center gap-5 border-t pt-5 text-sm font-semibold text-[#29613a]">
+              <button onClick={() => setShowNotifModal(true)}>Notification preferences</button>
+              <button onClick={openPicker}>Weather location</button>
+              {dashboardData?.data_quality && (
+                <span className="ml-auto text-xs font-mono text-[#536056]">
+                  Profile Data Quality: {dashboardData.data_quality.profile_completeness_pct ?? 0}%
+                </span>
+              )}
             </div>
-          </div>
-        </div>
-
-        {/* Data Provenance & Completeness */}
-        <div className="flex flex-wrap items-center justify-between gap-4 text-xs pt-4 border-t border-white/10 text-white/70">
-          <div className="flex flex-wrap items-center gap-4">
-            <span className="flex items-center gap-1">
-              <Database className="w-3.5 h-3.5 text-[#D4E768]" />
-              Location Confidence: <strong className="text-white font-mono">{dashboardData?.data_quality?.location_confidence || 'Unavailable'}</strong>
-            </span>
-            <span className="flex items-center gap-1">
-              <CloudSun className="w-3.5 h-3.5 text-sky-400" />
-              Weather Data: <strong className="text-white font-mono">{dashboardData?.data_quality?.weather_freshness || 'Unavailable'}</strong>
-            </span>
-            <span className="flex items-center gap-1">
-              <Activity className="w-3.5 h-3.5 text-emerald-400" />
-              Soil Telemetry: <strong className="text-white font-mono">{dashboardData?.data_quality?.soil_availability || 'Unavailable'}</strong>
-            </span>
-          </div>
-          <div className="font-bold text-[#D4E768] text-xs font-mono">
-            Profile Data Quality: {dashboardData?.data_quality?.profile_completeness_pct ?? 0}%
-          </div>
-        </div>
-      </div>
-
-      {/* Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-[#E2E7DA] overflow-x-auto pb-1 scrollbar-none">
-        {[
-          { id: 'overview', label: 'Farm Overview', icon: Activity },
-          { id: 'farms', label: 'Farms & Fields', icon: Layers },
-          { id: 'crops', label: 'Crop Cultivation', icon: Sprout },
-          { id: 'soil', label: 'Soil Intelligence', icon: Database },
-          { id: 'water', label: 'Water & Irrigation', icon: Droplets },
-          { id: 'risks', label: 'Risks & Opportunities', icon: ShieldAlert },
-          { id: 'actions', label: 'Action Plan', icon: CheckCircle2 },
-          { id: 'alerts', label: 'Smart Alerts', icon: Bell },
-          { id: 'settings', label: 'Farm Settings', icon: Sliders },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap ${
-                isActive
-                  ? 'bg-[#0B1C10] text-[#D4E768] shadow-md'
-                  : 'bg-white/80 text-[#536056] hover:bg-[#EEF3E8] hover:text-[#0B1C10]'
-              }`}
-            >
-              <Icon className={`w-4 h-4 ${isActive ? 'text-[#D4E768]' : 'text-[#2F6B3C]'}`} />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Error state banner */}
-      {error && (
-        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-900 text-xs font-semibold flex items-center gap-3">
-          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
-          <span>{error}</span>
+          </section>
+          <section className="space-y-5 rounded-2xl border border-[#dfe6dc] bg-[#f4f8ee] p-5 sm:p-7">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold">My farms</h2>
+              <button className="text-sm font-semibold text-[#29613a]" disabled={!farmer} onClick={() => {setEditingFarm(null); setShowFarmModal(true);}}>+ Add farm</button>
+            </div>
+            {farmer && <div className="grid grid-cols-3 gap-2">
+              {[['Farms', farms.length],['Fields',fields.length],['Active crops',activeCrops.length]].map(([label,count]) =>
+                <div key={label}><strong className="block text-2xl">{count}</strong><span className="text-sm text-[#536056]">{label}</span></div>)}
+            </div>}
+            {farms.length ? <div className="border-t pt-4">
+              <p className="text-sm text-[#536056]">Selected farm</p>
+              <button className="break-all text-left font-semibold underline underline-offset-4" onClick={() => setShowFarmSelectorModal(true)}>{selectedFarm?.farm_name || farms[0].farm_name}</button>
+            </div> : farmer && <p className="text-sm">Add your first farm to map fields and record crops.</p>}
+            <Button variant="secondary" onClick={() => setActiveTab('farms')}>Manage farms &amp; fields</Button>
+          </section>
         </div>
       )}
-
+      {reports.some(r => r === activeTab) && <button disabled={isRefreshing} onClick={() => void refreshIntelligence()} className="text-sm font-semibold">{isRefreshing ? 'Updating reports...' : 'Refresh reports'}</button>}
       {/* TAB 1: FARM OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="space-y-8">
@@ -466,7 +364,7 @@ export const ProfilePage: React.FC = () => {
                 </Badge>
               </div>
               <p className="text-lg font-extrabold text-[#0B1C10] font-editorial">
-                {dashboardData?.today_status?.weather_summary || 'Unavailable'}
+                {dashboardData?.today_status?.weather_summary || 'Weather telemetry unavailable'}
               </p>
               <p className="text-[11px] text-[#536056]">Open-Meteo validated telemetry</p>
             </GlassCard>
@@ -479,7 +377,7 @@ export const ProfilePage: React.FC = () => {
                 </Badge>
               </div>
               <p className="text-lg font-extrabold text-[#0B1C10] font-editorial">
-                {dashboardData?.today_status?.soil_summary || 'Unavailable'}
+                {dashboardData?.today_status?.soil_summary || 'No measured soil test available'}
               </p>
               <p className="text-[11px] text-[#536056]">Field soil telemetry provenance</p>
             </GlassCard>
@@ -492,7 +390,7 @@ export const ProfilePage: React.FC = () => {
                 </Badge>
               </div>
               <p className="text-lg font-extrabold text-[#0B1C10] font-editorial">
-                {dashboardData?.today_status?.water_summary || 'Unavailable'}
+                {dashboardData?.today_status?.water_summary || 'No active crops registered'}
               </p>
               <p className="text-[11px] text-[#536056]">SWC & ET0 irrigation requirement</p>
             </GlassCard>
@@ -505,11 +403,12 @@ export const ProfilePage: React.FC = () => {
                 </Badge>
               </div>
               <p className="text-lg font-extrabold text-[#0B1C10] font-editorial">
-                {dashboardData?.today_status?.market_summary || 'Unavailable'}
+                {dashboardData?.today_status?.market_summary || 'No active crops registered'}
               </p>
               <p className="text-[11px] text-[#536056]">AGMARKNET live prices</p>
             </GlassCard>
           </div>
+
 
           {/* FARM AI COPILOT INTERACTIVE ASSISTANT COMMAND BANNER */}
           <GlassCard
@@ -1332,7 +1231,7 @@ export const ProfilePage: React.FC = () => {
                         <Edit3 className="w-4 h-4" />
                       </button>
                       <button
-                        onClick={() => deleteFarm(farm.id)}
+                        onClick={() => window.confirm('Delete this farm and its fields, crops and observations?') && deleteFarm(farm.id)}
                         className="p-2 rounded-xl text-rose-600 hover:bg-rose-50 transition-colors"
                         title="Delete Farm"
                       >
@@ -1395,7 +1294,7 @@ export const ProfilePage: React.FC = () => {
                               Edit Boundary Map
                             </Button>
                             <button
-                              onClick={() => deleteField(field.id)}
+                              onClick={() => window.confirm("Delete this field and its crops and observations?") && deleteField(field.id)}
                               className="text-xs text-rose-600 hover:underline font-semibold"
                             >
                               Delete Field
@@ -1443,7 +1342,7 @@ export const ProfilePage: React.FC = () => {
             </div>
             <div className="flex items-center gap-2">
               <Button
-                onClick={() => setShowObservationModal(true)}
+                disabled={!activeCrops.length} onClick={() => {setObsError(""); setShowObservationModal(true);}}
                 variant="secondary"
                 size="sm"
                 icon={<Camera className="w-4 h-4 text-[#2F6B3C]" />}
@@ -1498,8 +1397,9 @@ export const ProfilePage: React.FC = () => {
                     </div>
 
                     <div className="flex items-center justify-between pt-2 border-t border-[#E2E7DA]">
+                      <button className="text-sm font-semibold text-green-800" onClick={() => { setEditingCrop(crop); setShowCropModal(true); }}>Edit crop</button>
                       <button
-                        onClick={() => deleteCrop(crop.id)}
+                        onClick={() => window.confirm("Delete this crop planting?") && deleteCrop(crop.id)}
                         className="text-xs text-rose-600 hover:underline font-semibold"
                       >
                         Delete Crop
@@ -1682,185 +1582,13 @@ export const ProfilePage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 9: FARM SETTINGS & CANONICAL PROFILE */}
-      {activeTab === 'settings' && (
-        <div className="space-y-8 max-w-3xl">
-          <GlassCard variant="solid" className="p-8 space-y-6 border border-[#E2E7DA]">
-            <div className="border-b border-[#E2E7DA] pb-4">
-              <h3 className="text-xl font-extrabold font-editorial text-[#0B1C10]">FARMER PROFILE & ACCOUNT PREFERENCES</h3>
-              <p className="text-xs text-[#536056]">Canonical authenticated farmer details, timezone, and regional preferences</p>
-            </div>
-
-            {savedNotice && (
-              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-900 text-xs font-bold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span>Profile updated successfully! Dashboard, greeting, and avatars synchronized.</span>
-              </div>
-            )}
-
-            <form onSubmit={handleProfileSubmit} className="space-y-5">
-              {/* Account Email (Read-Only) */}
-              <div>
-                <label className="block text-xs font-bold text-[#0B1C10] uppercase tracking-wider mb-1">
-                  ACCOUNT EMAIL ADDRESS (AUTHENTICATED)
-                </label>
-                <div className="p-3 rounded-xl bg-[#EEF3E8] border border-[#E2E7DA] text-xs font-mono font-bold text-[#2F6B3C] flex items-center justify-between">
-                  <span>{user?.email || farmer?.email || 'authenticated_user@agrinexus.ai'}</span>
-                  <span className="text-[10px] uppercase font-bold text-[#536056] px-2 py-0.5 rounded-full bg-white border border-[#E2E7DA]">
-                    Primary Identity
-                  </span>
-                </div>
-                <p className="text-[11px] text-[#536056] mt-1">
-                  Account identity is tied to your login credentials and authentication session.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <Input
-                  label="Full Name"
-                  value={profileName}
-                  onChange={(e) => setProfileName(e.target.value)}
-                  placeholder="Enter full name"
-                  required
-                />
-
-                <Input
-                  label="Phone Number"
-                  value={profilePhone}
-                  onChange={(e) => setProfilePhone(e.target.value)}
-                  placeholder="+91 9876543210"
-                />
-              </div>
-
-              <Input
-                label="Registered Farmer Address"
-                value={profileLocation}
-                onChange={(e) => setProfileLocation(e.target.value)}
-                placeholder="e.g. Sahid Matangini, Purba Medinipur, West Bengal"
-              />
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <Select
-                  label="Preferred Language"
-                  value={profileLang}
-                  onChange={(e) => setProfileLang(e.target.value)}
-                  options={[
-                    { value: 'en', label: 'English' },
-                    { value: 'bn', label: 'Bengali (বাংলা)' },
-                    { value: 'hi', label: 'Hindi (हिंदी)' },
-                    { value: 'te', label: 'Telugu (తెలుగు)' },
-                    { value: 'ta', label: 'Tamil (தமிழ்)' },
-                    { value: 'mr', label: 'Marathi (मराठी)' },
-                    { value: 'pa', label: 'Punjabi (ਪੰਜਾਬੀ)' },
-                  ]}
-                />
-
-                <Select
-                  label="Timezone for Greeting & Schedule"
-                  value={profileTz}
-                  onChange={(e) => setProfileTz(e.target.value)}
-                  options={[
-                    { value: 'Asia/Kolkata', label: 'Asia/Kolkata (IST, UTC+5:30)' },
-                    { value: 'UTC', label: 'UTC (Coordinated Universal Time)' },
-                    { value: 'America/New_York', label: 'America/New_York (EST)' },
-                    { value: 'Europe/London', label: 'Europe/London (GMT)' },
-                  ]}
-                />
-
-                <Select
-                  label="Preferred Land Measurement Unit"
-                  value={profileUnits}
-                  onChange={(e) => setProfileUnits(e.target.value)}
-                  options={[
-                    { value: 'acre', label: 'Acres (acre)' },
-                    { value: 'hectare', label: 'Hectares (ha)' },
-                    { value: 'bigha', label: 'Bigha' },
-                    { value: 'm2', label: 'Square Meters (m²)' },
-                  ]}
-                />
-              </div>
-
-              {/* Independent Location Controls */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-4 rounded-2xl bg-[#EEF3E8] border border-[#E2E7DA] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[#0B1C10] flex items-center gap-1.5">
-                      <LocateFixed className="w-4 h-4 text-[#2F6B3C]" />
-                      CURRENT DEVICE LOCATION
-                    </span>
-                    <Button
-                      type="button"
-                      onClick={() => detectCurrentDeviceLocation({ forceFresh: true })}
-                      variant="secondary"
-                      size="sm"
-                      disabled={isLocatingDevice}
-                    >
-                      {isLocatingDevice ? 'Detecting...' : 'Detect GPS'}
-                    </Button>
-                  </div>
-                  <p className="text-xs font-semibold text-[#0B1C10]">
-                    {currentDeviceLocation
-                      ? currentDeviceLocation.displayName
-                      : lastKnownDeviceLocation
-                      ? `Last Known: ${lastKnownDeviceLocation.displayName}`
-                      : 'Not verified'}
-                  </p>
-                  <p className="text-[11px] text-[#536056]">
-                    Read-only physical device location. Does not overwrite your registered farm address.
-                  </p>
-                </div>
-
-                <div className="p-4 rounded-2xl bg-[#EEF3E8] border border-[#E2E7DA] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[#0B1C10] flex items-center gap-1.5">
-                      <MapPin className="w-4 h-4 text-[#2F6B3C]" />
-                      SELECTED FARM LOCATION
-                    </span>
-                    <Button type="button" onClick={openPicker} variant="secondary" size="sm">
-                      Change Farm
-                    </Button>
-                  </div>
-                  <p className="text-xs font-semibold text-[#0B1C10]">
-                    {selectedFarmDisplayName}
-                  </p>
-                  <p className="text-[11px] text-[#536056]">
-                    Used to personalize farm weather telemetry, mandi market pricing, and pest risk signals.
-                  </p>
-                </div>
-              </div>
-
-              <div className="pt-2">
-                <Button type="submit" variant="lime" size="md" icon={<Save className="w-4 h-4" />}>
-                  Save Profile Settings
-                </Button>
-              </div>
-            </form>
-          </GlassCard>
-
-          <GlassCard variant="solid" className="p-8 space-y-4 border border-[#E2E7DA]">
-            <div className="border-b border-[#E2E7DA] pb-4 flex items-center justify-between">
-              <div>
-                <h3 className="text-xl font-extrabold font-editorial text-[#0B1C10]">NOTIFICATION DELIVERY CHANNELS</h3>
-                <p className="text-xs text-[#536056]">Configure In-App, Email, SMS, and WhatsApp alerts</p>
-              </div>
-              <Button onClick={() => setShowNotifModal(true)} variant="secondary" size="sm">
-                Configure Channels
-              </Button>
-            </div>
-            <p className="text-xs text-[#536056]">
-              Set up quiet hours (e.g. 22:00–06:00) and select specific categories like critical risks or rain alerts.
-            </p>
-          </GlassCard>
-        </div>
-      )}
-
       {/* MODAL 1: FARM CREATE / EDIT */}
       {showFarmModal && (
         <FarmModal
           farm={editingFarm}
-          defaultLocation={selectedFarmLocation || currentDeviceLocation}
+          defaultLocation={selectedFarmLocation}
           onSave={async (data) => {
-            await saveFarm(data);
+            if (!await saveFarm(data)) throw new Error('Check the farm details and try again.');
             setShowFarmModal(false);
           }}
           onClose={() => setShowFarmModal(false)}
@@ -1868,7 +1596,7 @@ export const ProfilePage: React.FC = () => {
       )}
 
       {/* MODAL 2: FIELD MAP EDITOR (GEODESIC BOUNDARY DRAWING WORKSPACE) */}
-      {showFieldModal && (
+      {showFieldModal && owner && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
           <div className="w-full max-w-4xl bg-[#FAFBF7] rounded-3xl border border-[#E2E7DA] shadow-2xl p-6 space-y-6 overflow-y-auto max-h-[95vh]">
             <div className="flex items-center justify-between border-b border-[#E2E7DA] pb-4">
@@ -1892,16 +1620,16 @@ export const ProfilePage: React.FC = () => {
               initialFieldName={editingField?.field_name || editingField?.name || ''}
               initialAreaValue={editingField?.area_value || editingField?.area_acres || 1.0}
               initialAreaUnit={editingField?.area_unit || 'acre'}
-              initialLat={editingField?.centroid_lat || selectedFarmLocation?.latitude || selectedFarm?.latitude || 22.5726}
-              initialLng={editingField?.centroid_lng || selectedFarmLocation?.longitude || selectedFarm?.longitude || 88.3639}
+              initialLat={editingField?.centroid_lat ?? editingField?.latitude ?? owner.latitude ?? selectedFarmLocation?.latitude}
+              initialLng={editingField?.centroid_lng ?? editingField?.longitude ?? owner.longitude ?? selectedFarmLocation?.longitude}
               initialBoundary={editingField?.boundary_geojson || null}
-              farmId={editingField?.farm_id || (farms[0] ? farms[0].id : 1)}
+              farmId={owner.id}
               onSave={async (fieldData: any) => {
-                await saveField({
+                const saved = await saveField({
                   ...fieldData,
                   ...(editingField?.id ? { id: editingField.id } : {}),
                 });
-                setShowFieldModal(false);
+                if (saved) setShowFieldModal(false);
               }}
               onCancel={() => setShowFieldModal(false)}
             />
@@ -1910,12 +1638,13 @@ export const ProfilePage: React.FC = () => {
       )}
 
       {/* MODAL 3: CROP ADD / EDIT */}
-      {showCropModal && (
+      {showCropModal && !fields.length && <div className="fixed inset-0 z-50 grid place-items-center bg-black/50"><div className="rounded-xl bg-white p-6"><p className="mb-4">Map a field before adding crops.</p><Button onClick={() => {setShowCropModal(false); setActiveTab("farms");}}>Go to farms</Button></div></div>}
+      {showCropModal && fields.length > 0 && (
         <CropModal
           crop={editingCrop}
           fields={fields}
           onSave={async (data) => {
-            await saveCrop(data);
+            if (!await saveCrop(data)) throw new Error('Check the crop details and try again.');
             setShowCropModal(false);
           }}
           onClose={() => setShowCropModal(false)}
@@ -1939,13 +1668,14 @@ export const ProfilePage: React.FC = () => {
               </button>
             </div>
 
+            {obsError && <p role="alert">{obsError}</p>}
             <form onSubmit={handleSaveObservationSubmit} className="space-y-4 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-white/70 mb-1 font-bold">Select Field</label>
                   <select
                     value={obsFieldId}
-                    onChange={(e) => setObsFieldId(e.target.value ? Number(e.target.value) : '')}
+                    onChange={(e) => {setObsCropId(""); setObsFieldId(Number(e.target.value) || "");}}
                     className="w-full px-3 py-2 rounded-xl bg-black/40 text-white border border-white/15"
                     required
                   >
@@ -1966,7 +1696,7 @@ export const ProfilePage: React.FC = () => {
                     required
                   >
                     <option value="">-- Choose Crop --</option>
-                    {activeCrops.map((c) => (
+                    {activeCrops.filter(c => c.field_id === obsFieldId).map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.crop_name}
                       </option>
@@ -2054,6 +1784,26 @@ export const ProfilePage: React.FC = () => {
         onSave={saveNotificationPreferences}
         onClose={() => setShowNotifModal(false)}
       />
+
+      {/* MODAL 6: EDIT FARMER PROFILE MODAL */}
+      <EditProfileModal
+        isOpen={showEditProfileModal}
+        farmer={farmer}
+        userEmail={user?.email}
+        onSave={async data => {await saveProfile(data); setNotice('Profile saved.');}}
+        onClose={() => setShowEditProfileModal(false)}
+      />
+
+      {/* MODAL 7: FARM SELECTOR MODAL */}
+      <FarmSelectorModal
+        isOpen={showFarmSelectorModal}
+        onClose={() => setShowFarmSelectorModal(false)}
+        onOpenAddFarm={() => {
+          setEditingFarm(null);
+          setShowFarmModal(true);
+        }}
+      />
+
     </div>
   );
 };
@@ -2065,6 +1815,7 @@ const FarmModal: React.FC<{
   onSave: (data: any) => Promise<void>;
   onClose: () => void;
 }> = ({ farm, defaultLocation, onSave, onClose }) => {
+  const { selectedFarmLocation } = useLocationContext();
   const [name, setName] = useState(farm?.farm_name || '');
   const [locationName, setLocationName] = useState(farm?.location_name || defaultLocation?.displayName || '');
   const [latitude, setLatitude] = useState<string>(
@@ -2134,7 +1885,7 @@ const FarmModal: React.FC<{
 
       await onSave({
         id: farm?.id,
-        farm_name: name,
+        farm_name: name.trim(),
         location_name: locationName.trim(),
         latitude: latNum,
         longitude: lonNum,
@@ -2142,7 +1893,7 @@ const FarmModal: React.FC<{
         area_unit: areaUnit,
       });
     } catch (err: any) {
-      setFormError(err?.message || 'Failed to save farm.');
+      setFormError(err?.message || 'Unable to save changes.');
     } finally {
       setIsSubmitting(false);
     }
@@ -2150,7 +1901,7 @@ const FarmModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
-      <div className="w-full max-w-md bg-[#FAFBF7] rounded-3xl border border-[#E2E7DA] shadow-2xl p-6 space-y-6">
+      <div className="max-h-[90dvh] overflow-auto w-full max-w-md bg-[#FAFBF7] rounded-3xl border border-[#E2E7DA] shadow-2xl p-6 space-y-6">
         <div className="flex items-center justify-between border-b border-[#E2E7DA] pb-3">
           <h3 className="text-xl font-extrabold font-editorial text-[#0B1C10]">
             {farm ? 'Edit Farm' : 'Add New Farm'}
@@ -2161,9 +1912,9 @@ const FarmModal: React.FC<{
         </div>
 
         {formError && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-800 text-xs font-semibold">
+          <p role="alert" className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-800 text-xs font-semibold">
             {formError}
-          </div>
+          </p>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -2193,11 +1944,22 @@ const FarmModal: React.FC<{
             )}
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Latitude" type="number" step="any" value={latitude} onChange={(e) => setLatitude(e.target.value)} placeholder="22.5726" />
-            <Input label="Longitude" type="number" step="any" value={longitude} onChange={(e) => setLongitude(e.target.value)} placeholder="88.3639" />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Input label="Total Area" type="number" step="any" value={areaVal} onChange={(e) => setAreaVal(e.target.value)} required placeholder="5.0" />
+            <Input label="Latitude" type="number" min={-90} max={90} step="any" required value={latitude} onChange={(e) => setLatitude(e.target.value)} placeholder="22.5726" />
+            <Input label="Longitude" type="number" min={-180} max={180} step="any" required value={longitude} onChange={(e) => setLongitude(e.target.value)} placeholder="88.3639" />
+            {selectedFarmLocation && (
+              <button
+                type="button"
+                className="col-span-2 text-left text-sm font-semibold text-green-800"
+                onClick={() => {
+                  setLatitude(String(selectedFarmLocation.latitude));
+                  setLongitude(String(selectedFarmLocation.longitude));
+                  setLocationName(selectedFarmLocation.displayName || '');
+                }}
+              >
+                Use selected location ({selectedFarmLocation.displayName || 'map'})
+              </button>
+            )}
+            <Input min="0.000001" label="Total Area" type="number" step="any" value={areaVal} onChange={(e) => setAreaVal(e.target.value)} required placeholder="5.0" />
             <Select label="Unit" value={areaUnit} onChange={(e) => setAreaUnit(e.target.value)} options={[
               { value: 'acre', label: 'Acres' },
               { value: 'hectare', label: 'Hectares' },
@@ -2229,6 +1991,7 @@ const CropModal: React.FC<{
   const [variety, setVariety] = useState(crop?.variety || '');
   const [sowingDate, setSowingDate] = useState(crop?.sowing_date || new Date().toISOString().split('T')[0]);
   const [growthStage, setGrowthStage] = useState(crop?.growth_stage || 'Vegetative');
+  const [failure, setFailure] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -2243,8 +2006,10 @@ const CropModal: React.FC<{
         variety,
         sowing_date: sowingDate,
         growth_stage: growthStage,
-        status: 'ACTIVE',
+        status: crop?.status || 'ACTIVE',
       });
+    } catch (err) {
+      setFailure(err instanceof Error ? err.message : 'Unable to save changes.');
     } finally {
       setIsSubmitting(false);
     }
@@ -2252,7 +2017,7 @@ const CropModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
-      <div className="w-full max-w-md bg-[#FAFBF7] rounded-3xl border border-[#E2E7DA] shadow-2xl p-6 space-y-6">
+      <div className="max-h-[90dvh] overflow-auto w-full max-w-md bg-[#FAFBF7] rounded-3xl border border-[#E2E7DA] shadow-2xl p-6 space-y-6">
         <div className="flex items-center justify-between border-b border-[#E2E7DA] pb-3">
           <h3 className="text-xl font-extrabold font-editorial text-[#0B1C10]">
             {crop ? 'Edit Crop' : 'Add Crop Planting'}
@@ -2262,10 +2027,11 @@ const CropModal: React.FC<{
           </button>
         </div>
 
+        {failure && <p role="alert" className="text-sm text-red-700">{failure}</p>}
         <form onSubmit={handleSubmit} className="space-y-4">
           <Select
             label="Assigned Field"
-            value={fieldId}
+            disabled={!!crop} value={fieldId}
             onChange={(e) => setFieldId(e.target.value)}
             options={fields.map((f) => ({ value: f.id, label: `${f.field_name} (${f.area_value} ${f.area_unit})` }))}
           />

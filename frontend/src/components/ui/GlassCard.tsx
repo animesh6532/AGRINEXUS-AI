@@ -11,18 +11,18 @@ interface GlassCardProps extends React.HTMLAttributes<HTMLDivElement> {
 
 export const GlassCard: React.FC<GlassCardProps> = ({
   variant = 'light',
-  hoverEffect = true,
+  hoverEffect = false,
   className,
   children,
   ...props
 }) => {
-  const baseClasses = 'rounded-3xl transition-all duration-300 relative overflow-hidden';
+  const baseClasses = 'rounded-2xl transition-colors relative overflow-hidden';
   
   const variantClasses = {
     light: 'bg-white/80 backdrop-blur-xl border border-[#E2E7DA] shadow-sm',
-    strong: 'bg-white/95 backdrop-blur-2xl border border-[#E2E7DA] shadow-md',
+    strong: 'bg-white/95 backdrop-blur-2xl border border-[#E2E7DA] shadow-sm',
     solid: 'bg-white border border-[#E2E7DA] shadow-sm',
-    dark: 'bg-[#112316] text-[#FAFBF7] border border-white/10 shadow-xl',
+    dark: 'bg-[#112316] text-[#FAFBF7] border border-white/10 shadow-sm',
     cream: 'bg-[#EEF3E8] border border-[#E2E7DA] text-[#162018]',
     floating: 'bg-[#0B1C10]/85 backdrop-blur-xl border border-[#D4E768]/30 text-[#FAFBF7] shadow-floating',
   };

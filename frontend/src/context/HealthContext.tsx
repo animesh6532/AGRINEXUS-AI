@@ -36,11 +36,13 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const promise = (async () => {
       try {
-        const appHealth = await api.getAppHealth();
-        const connected = Boolean(appHealth && appHealth.status === 'healthy');
+        // 1. Check API & Database Readiness
+        const appHealth = await api.getReadiness();
+        const connected = Boolean(appHealth && appHealth.database === 'online');
 
+        // 2. Check Models Readiness
         const mHealth = await api.getModelsHealth();
-        const ready = Boolean(mHealth && mHealth.status === 'healthy');
+        const ready = Boolean(connected && mHealth && mHealth.status === 'healthy');
 
         if (!isMountedRef.current) return;
         setIsApiConnected((prev) => (prev === connected ? prev : connected));

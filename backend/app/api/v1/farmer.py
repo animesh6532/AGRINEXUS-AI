@@ -3,7 +3,7 @@ API endpoints for Farmer Profile, Farms, Fields, Crops, and Farm Command Center 
 """
 
 from typing import Any, Dict, Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from ...core.dependencies import get_db
@@ -23,16 +23,13 @@ from ...schemas.farmer import (
     FieldResponse,
     FieldUpdate,
 )
-from ...database.models import User
+from ...database.models import FarmActivityEvent
 from ...services.farmer_service import FarmerRepository, FarmIntelligenceService
-from .auth import get_current_user
+
+from .auth import get_current_user_id
 
 router = APIRouter(prefix="/farmer", tags=["Farmer Profile & Command Center"])
 
-
-def get_current_user_id(user: User = Depends(get_current_user)) -> str:
-    """Extract authenticated user ID from authenticated database User entity."""
-    return user.id
 
 
 @router.get("/profile", response_model=FarmerProfileResponse)
@@ -43,7 +40,7 @@ def get_farmer_profile(
     """Retrieve authenticated farmer profile with farms, fields, and crops."""
     repo = FarmerRepository(db)
     profile = repo.get_or_create_profile(user_id)
-    return profile.to_dict()
+    return repo.profile_snapshot(profile)
 
 
 @router.put("/profile", response_model=FarmerProfileResponse)
@@ -55,16 +52,19 @@ def update_farmer_profile(
 ):
     """Update farmer profile details."""
     repo = FarmerRepository(db)
+    if "email" in payload.model_fields_set:
+        raise HTTPException(status_code=422, detail="Sign-in email cannot be changed here.")
     updated = repo.update_profile(user_id, payload.model_dump(exclude_unset=True))
-    return updated.to_dict()
+    return repo.profile_snapshot(updated)
 
 
 @router.get("/dashboard")
 async def get_farmer_dashboard(
+    farm_id: Optional[int] = Query(None, description="Optional selected farm ID"),
+    field_id: Optional[int] = Query(None, description="Optional selected field ID"),
     lat: Optional[float] = Query(None, description="Optional override latitude"),
     lon: Optional[float] = Query(None, description="Optional override longitude"),
     display_name: Optional[str] = Query(None, description="Optional location name"),
-    farm_id: Optional[int] = Query(None, description="Optional selected farm ID"),
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
@@ -76,8 +76,11 @@ async def get_farmer_dashboard(
     if lat is not None and lon is not None:
         location_override = {"latitude": lat, "longitude": lon, "displayName": display_name}
 
-    dashboard = await service.get_dashboard(user_id, location_override=location_override, farm_id=farm_id)
+    dashboard = await service.get_dashboard(
+        user_id, farm_id=farm_id, field_id=field_id, location_override=location_override
+    )
     return dashboard
+
 
 
 @router.post("/farms")
@@ -266,3 +269,12 @@ def update_notification_preferences(
     return updated.to_dict()
 
 
+
+
+@router.get("/history")
+def history(user_id: str = Depends(get_current_user_id), db: Session = Depends(get_db)):
+    events = db.query(FarmActivityEvent).filter_by(user_id=user_id, event_type="ANALYSIS").order_by(
+        FarmActivityEvent.created_at.desc(), FarmActivityEvent.id.desc()
+    ).limit(100).all()
+    return [{"id": event.id, "title": event.title, "description": event.description,
+             "created_at": event.created_at.isoformat() + "Z"} for event in events]

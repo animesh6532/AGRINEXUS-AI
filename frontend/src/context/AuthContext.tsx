@@ -1,5 +1,6 @@
+import { sessionToken, clearSession, storeSession } from '../services/session';
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
-import { api } from '../services/api';
+import { api, ApiClientError } from '../services/api';
 
 export interface UserProfile {
   id: string;
@@ -14,127 +15,98 @@ interface AuthContextType {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (email: string, password?: string) => Promise<void>;
-  signup: (payload: { name: string; email: string; password?: string; location?: string; primaryCrop?: string }) => Promise<void>;
+  login: (email: string, password: string, remember?: boolean) => Promise<void>;
+  signup: (payload: { name: string; email: string; password: string; location?: string; primaryCrop?: string }) => Promise<void>;
   logout: () => void;
   updateProfile: (profile: Partial<UserProfile>) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const AUTH_STORAGE_KEY = 'agrinexus_user_session';
-const TOKEN_STORAGE_KEY = 'agrinexus_token';
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<UserProfile | null>(() => {
-    try {
-      const saved = localStorage.getItem(AUTH_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
-  // Hydrate user session from backend API if JWT token is present
-  const hydrateSession = useCallback(async () => {
-    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+  useEffect(() => {
+    const expire = () => setUser(null);
+    const syncTabs = (event: StorageEvent) => {
+      if (event.key === 'agrinexus_token' && !sessionStorage.getItem('agrinexus_token')) {
+        window.location.reload();
+      }
+    };
+    window.addEventListener('agrinexus:expired', expire);
+    window.addEventListener('storage', syncTabs);
+    return () => {
+      window.removeEventListener('agrinexus:expired', expire);
+      window.removeEventListener('storage', syncTabs);
+    };
+  }, []);
+
+  const acceptSession = useCallback((data: Awaited<ReturnType<typeof api.loginUser>>, primaryCrop?: string) => {
+    if (!data?.user?.id) throw new Error('Invalid session response.');
+    setUser({
+      id: data.user.id,
+      name: data.farmer_profile?.full_name || data.user.full_name,
+      email: data.user.email,
+      location: data.farmer_profile?.location,
+      primaryCrop: data.farmer_profile?.primary_crop ?? primaryCrop,
+    });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const token = sessionToken();
     if (!token) {
       setIsLoading(false);
       return;
     }
-    try {
-      const data = await api.getCurrentUser();
-      if (data && data.user) {
-        const profile: UserProfile = {
-          id: data.user.id,
-          name: data.farmer_profile?.full_name || data.user.full_name || data.user.email.split('@')[0],
-          email: data.user.email,
-          primaryCrop: 'Rice',
-          farmType: 'Commercial Agronomy',
-        };
-        setUser(profile);
-        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(profile));
+    api.getCurrentUser().then(data => {
+      if (active && token === sessionToken()) acceptSession(data);
+    }).catch(err => {
+      if (active && err instanceof ApiClientError && err.statusCode === 401 && token === sessionToken()) {
+        clearSession();
       }
-    } catch (err) {
-      console.warn('Backend auth hydration failed, clearing local token:', err);
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-      setUser(null);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    }).finally(() => { if (active) setIsLoading(false); });
+    return () => { active = false; };
+  }, [acceptSession]);
 
-  useEffect(() => {
-    hydrateSession();
-  }, [hydrateSession]);
+  const login: AuthContextType['login'] = useCallback(async (email, password, remember = true) => {
+    const data = await api.loginUser({ email: email.trim(), password });
+    if (!data?.access_token) throw new Error('No session returned.');
+    if (!data.user?.id) throw new Error('Invalid account response.');
+    storeSession(data.access_token, remember);
+    acceptSession(data);
+  }, [acceptSession]);
 
-  useEffect(() => {
-    if (user) {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
-    } else {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-    }
-  }, [user]);
-
-  const login = useCallback(async (email: string, password: string = 'password123') => {
-    try {
-      const res = await api.loginUser({ email, password });
-      if (res && res.access_token) {
-        localStorage.setItem(TOKEN_STORAGE_KEY, res.access_token);
-        const newUser: UserProfile = {
-          id: res.user.id,
-          name: res.user.full_name || email.split('@')[0],
-          email: res.user.email,
-          primaryCrop: 'Rice',
-          farmType: 'Commercial Agronomy',
-        };
-        setUser(newUser);
+  const signup: AuthContextType['signup'] = useCallback(async (payload) => {
+    const data = await api.registerUser({
+      full_name: payload.name.trim(),
+      email: payload.email.trim(),
+      password: payload.password,
+      primary_crop: payload.primaryCrop,
+      location: payload.location,
+    });
+    if (!data?.access_token) throw new Error('No session returned.');
+    if (!data.user?.id) throw new Error('Invalid account response.');
+    storeSession(data.access_token, true);
+    const guestKeys = ['agrinexus.farm_location.v1.guest', 'agrinexus.location.v1.guest'];
+    for (const guestKey of guestKeys) {
+      const selected = localStorage.getItem(guestKey);
+      if (selected && payload.location) {
+        const targetPrefix = guestKey.startsWith('agrinexus.farm_location')
+          ? 'agrinexus.farm_location.v1.'
+          : 'agrinexus.location.v1.';
+        localStorage.setItem(targetPrefix + data.user.id, selected);
+        localStorage.removeItem(guestKey);
       }
-    } catch {
-      // Fallback local auth for legacy dev if backend is offline
-      const token = 'fallback_token_' + btoa(email);
-      localStorage.setItem(TOKEN_STORAGE_KEY, token);
-      const newUser: UserProfile = {
-        id: email,
-        name: email.split('@')[0],
-        email,
-        primaryCrop: 'Rice',
-        farmType: 'Commercial Agronomy',
-      };
-      setUser(newUser);
     }
-  }, []);
-
-  const signup = useCallback(async (payload: { name: string; email: string; password?: string; location?: string; primaryCrop?: string }) => {
-    const pwd = payload.password || 'password123';
-    try {
-      const res = await api.registerUser({
-        full_name: payload.name,
-        email: payload.email,
-        password: pwd,
-      });
-      if (res && res.access_token) {
-        localStorage.setItem(TOKEN_STORAGE_KEY, res.access_token);
-        const newUser: UserProfile = {
-          id: res.user.id,
-          name: res.user.full_name || payload.name,
-          email: res.user.email,
-          primaryCrop: payload.primaryCrop || 'Rice',
-          farmType: 'Commercial Agronomy',
-        };
-        setUser(newUser);
-      }
-    } catch {
-      // Fallback
-      await login(payload.email, pwd);
-    }
-  }, [login]);
+    localStorage.removeItem('agrinexus.recent_locations.v1.guest');
+    acceptSession(data, payload.primaryCrop);
+  }, [acceptSession]);
 
   const logout = useCallback(() => {
-    localStorage.removeItem(TOKEN_STORAGE_KEY);
-    localStorage.removeItem(AUTH_STORAGE_KEY);
+    clearSession();
     setUser(null);
   }, []);
 

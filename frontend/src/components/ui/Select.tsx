@@ -16,15 +16,18 @@ interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
 
 export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
   ({ label, error, options, helperText, className, ...props }, ref) => {
+    const generatedId = React.useId();
+    const id = props.id ?? generatedId;
     return (
       <div className="w-full space-y-1.5">
         {label && (
-          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600">
+          <label htmlFor={id} className="block text-sm font-medium text-[#324c39]">
             {label}
           </label>
         )}
         <select
           ref={ref}
+            id={id}
           className={twMerge(
             clsx(
               'glass-input w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-800 bg-white/75',
@@ -43,7 +46,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
         {error ? (
           <p className="text-xs text-rose-500 font-medium">{error}</p>
         ) : helperText ? (
-          <p className="text-xs text-slate-400">{helperText}</p>
+          <p className="text-xs text-slate-500">{helperText}</p>
         ) : null}
       </div>
     );
