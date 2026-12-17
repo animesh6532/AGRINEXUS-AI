@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { HealthProvider } from './context/HealthContext';
 import { LocationProvider } from './context/LocationContext';
@@ -33,17 +33,23 @@ import { FarmAICopilot } from './components/assistant/FarmAICopilot';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated } = useAuth();
+  const { pathname, search, hash } = useLocation();
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" replace state={{ from: { pathname, search, hash } }} />;
   }
   return <>{children}</>;
 };
 
-export const App: React.FC = () => {
+export function App() {
+  return <AuthProvider><SessionApp /></AuthProvider>;
+}
+
+function SessionApp() {
+  const { user, isLoading } = useAuth();
+  if (isLoading) return <p role="status" className="p-8">Checking your session...</p>;
   return (
-    <AuthProvider>
       <HealthProvider>
-        <LocationProvider>
+        <LocationProvider key={user?.id} account={user?.id ?? "guest"}>
           <FarmerProfileProvider>
             <BrowserRouter>
               <FarmAICopilotProvider>
@@ -84,13 +90,12 @@ export const App: React.FC = () => {
                   {/* Catch-all fallback */}
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
-                <FarmAICopilot />
+                {user && <FarmAICopilot />}
               </FarmAICopilotProvider>
             </BrowserRouter>
           </FarmerProfileProvider>
         </LocationProvider>
       </HealthProvider>
-    </AuthProvider>
   );
 };
 

@@ -54,7 +54,7 @@ export const DiseasePage: React.FC = () => {
       <AgriculturalPageHero
         category="FIELD INTELLIGENCE"
         title="Plant Health Diagnostics Studio"
-        description="ResNet18 computer vision leaf diagnosis with OpenCV image quality inspection gates and Grad-CAM visual feature heatmaps."
+        description="Upload a clear leaf photo to check for disease and review the affected areas."
         imageSrc="/images/plant-health.webp"
       />
 

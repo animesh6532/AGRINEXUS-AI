@@ -195,7 +195,7 @@ export const MarketPage: React.FC = () => {
       <AgriculturalPageHero
         category="FIELD SIGNALS"
         title="Mandi Market Intelligence"
-        description="Government of India Mandi arrival observations, ETS/ARIMA price forecasting models, and actionable market signals tailored to your state/region."
+        description="Check mandi prices and compare recent trends."
         imageSrc="/images/market-intelligence.webp"
       >
         <div className="flex items-center gap-3 bg-black/40 backdrop-blur-md p-2 rounded-2xl border border-white/10 flex-wrap">

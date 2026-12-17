@@ -152,10 +152,9 @@ class OSMSupplierProvider(BaseSupplierProvider):
             elements, err_msg = cls._query_overpass(latitude, longitude, r_km)
             if err_msg:
                 error_diagnostic = err_msg
-                if "429" in err_msg:
-                    status = "provider_limited"
-                elif "unavailable" in err_msg or "timeout" in err_msg.lower():
-                    status = "error"
+                status = "provider_limited" if "rate-limited" in err_msg.lower() else "error"
+                # A wider query cannot fix an unavailable or throttled provider.
+                break
 
             for el in elements:
                 el_type = el.get("type")
@@ -239,7 +238,7 @@ class OSMSupplierProvider(BaseSupplierProvider):
         if len(suppliers) == 0 and status == "success":
             status = "empty"
 
-        message = None
+        message = error_diagnostic
         if len(suppliers) > 0 and actual_radius_used > 5.0:
             message = f"Expanded search to {int(actual_radius_used)} km because fewer nearby suppliers were found within 5 km."
         elif len(suppliers) > 0:
@@ -265,7 +264,8 @@ class OSMSupplierProvider(BaseSupplierProvider):
         }
 
         # Store in Cache if valid response
-        _SUPPLIER_CACHE[cache_key] = (time.time(), response_dict)
+        if not error_diagnostic:
+            _SUPPLIER_CACHE[cache_key] = (time.time(), response_dict)
         return response_dict
 
     @classmethod

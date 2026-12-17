@@ -431,7 +431,7 @@ export const FertilizerPage: React.FC = () => {
       <AgriculturalPageHero
         category="FIELD INTELLIGENCE"
         title="Fertilizer Recommendation"
-        description="Get an ML-based fertilizer recommendation using soil, crop and environmental information."
+        description="Use crop and soil information to compare fertilizer options."
         imageSrc="/images/smart-farming.webp"
       >
         <span className="px-3 py-1 rounded-full bg-[#D4E768] text-[#0B1C10] text-xs font-extrabold uppercase tracking-widest">

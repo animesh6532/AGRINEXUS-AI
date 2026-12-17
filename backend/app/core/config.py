@@ -23,6 +23,14 @@ ENV_FILE_PATH = BACKEND_DIR / ".env"
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
+    JWT_SECRET: Optional[str] = Field(None, min_length=32)
+    SMTP_HOST: Optional[str] = None
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: Optional[str] = None
+    SMTP_PASSWORD: Optional[str] = None
+    SMTP_FROM: Optional[str] = None
+    FRONTEND_URL: Optional[str] = None
+
     # API Configuration
     API_V1_STR: str = "/api"
     PROJECT_NAME: str = "AgriNexus-AI"
@@ -202,7 +210,7 @@ settings = Settings()
 
 def _resolve_database_url(url: str) -> str:
     """Resolve database URL to absolute path based on backend directory."""
-    if not url or not url.startswith("sqlite:///"):
+    if not url or url == "sqlite:///:memory:" or not url.startswith("sqlite:///"):
         return url
 
     # Extract the file path from sqlite:///path

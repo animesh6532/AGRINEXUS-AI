@@ -72,11 +72,9 @@ def test_get_market_forecast_no_data():
         "/api/market/forecast",
         params={"commodity": "NonExistentCommodity"}
     )
-    # Should return 200 with NaiveBaseline fallback model
-    assert response.status_code == 200
-    data = response.json()
-    assert "forecast" in data
-    assert data["model"] == "NaiveBaseline (Limited Historical Data)"
+    # A baseline also needs at least one observation. Never invent a price.
+    assert response.status_code == 400
+    assert "insufficient historical data" in response.json()["detail"].lower()
 
 
 def test_get_market_trend_no_data():

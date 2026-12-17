@@ -2,8 +2,8 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { UserLocation, LocationPermissionState, LocationSearchResult } from '../types/location';
 import { locationService } from '../services/location';
 
-const STORAGE_KEY = 'agrinexus.location.v1';
-const RECENT_KEY = 'agrinexus.recent_locations.v1';
+
+
 
 function isValidUserLocation(obj: any): obj is UserLocation {
   if (!obj || typeof obj !== 'object') return false;
@@ -43,7 +43,9 @@ interface LocationContextType {
 
 const LocationContext = createContext<LocationContextType | undefined>(undefined);
 
-export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const LocationProvider: React.FC<{ children: React.ReactNode; account: string }> = ({ children, account }) => {
+  const STORAGE_KEY = 'agrinexus.location.v1.' + account;
+  const RECENT_KEY = 'agrinexus.recent_locations.v1.' + account;
   // Saved Location (Single Source of Truth)
   const [location, setLocation] = useState<UserLocation | null>(() => {
     try {

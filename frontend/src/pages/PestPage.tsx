@@ -79,7 +79,7 @@ export const PestPage: React.FC = () => {
       <AgriculturalPageHero
         category="FIELD INTELLIGENCE"
         title="Pest Intelligence & Risk Studio"
-        description="Dual pest inference capabilities: MobileNetV3 visual insect species classification and RandomForest microclimate outbreak risk assessment."
+        description="Identify a pest from a photo or check the risk of an outbreak."
         imageSrc="/images/pest-intelligence.webp"
       />
 

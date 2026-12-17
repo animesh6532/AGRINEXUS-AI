@@ -31,6 +31,7 @@ async def lifespan(app: FastAPI):
         logger.info("Database initialization completed")
     except Exception as e:
         logger.error(f"Failed to initialize database: {e}")
+        raise
 
     # 2. Load Frozen ML Model Artifacts Once on Startup
     try:
@@ -117,7 +118,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         content={
             "success": False,
             "error": "Validation Failure",
-            "details": exc.errors()
+            "details": [{k: e[k] for k in ("loc", "msg", "type")} for e in exc.errors()]
         }
     )
 
@@ -150,3 +151,16 @@ async def health_check():
         "models_status": m_health["status"],
         "models": m_health["models"]
     }
+
+@app.get("/health/ready", tags=["health"])
+def readiness():
+    from sqlalchemy import text
+    from sqlalchemy.exc import SQLAlchemyError
+    try:
+        with connection.engine.connect() as db:
+            db.execute(text("SELECT 1 FROM users WHERE 1=0"))
+    except SQLAlchemyError:
+        return JSONResponse(status_code=503, content={"status": "unavailable", "database": "offline"})
+    health = ModelRegistry().get_health_status()
+    return JSONResponse(status_code=200 if health["status"] == "healthy" else 503,
+                        content={"status": health["status"], "database": "online", "models": health["models"]})

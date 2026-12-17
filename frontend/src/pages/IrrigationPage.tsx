@@ -87,28 +87,34 @@ export const IrrigationPage: React.FC = () => {
   const [manualMlResult, setManualMlResult] = useState<IrrigationPredictionResponse | null>(null);
   const [loadingManualMl, setLoadingManualMl] = useState<boolean>(false);
 
+  const latestRequest = React.useRef(0);
+
   // Load Irrigation Intelligence
   const fetchIntelligence = useCallback(
     async (isManualRefresh = false) => {
+      const requestId = ++latestRequest.current;
       if (isManualRefresh) setRefreshing(true);
       else setLoading(true);
       setError(null);
 
       try {
-        const userId = farmer?.user_id || 'default_farmer';
+        const userId = farmer?.user_id;
         const data = await api.getIrrigationIntelligence(
           activeFieldId,
-          activeField?.latitude || undefined,
-          activeField?.longitude || undefined,
+          activeField?.latitude ?? undefined,
+          activeField?.longitude ?? undefined,
           userId
         );
-        setIntel(data);
+        if (requestId === latestRequest.current) setIntel(data);
       } catch (err: any) {
-        console.error('Error fetching irrigation intelligence:', err);
+        if (requestId !== latestRequest.current) return;
+        setIntel(null);
         setError(err.message || 'Failed to load digital irrigation intelligence.');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (requestId === latestRequest.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [activeFieldId, activeField, farmer?.user_id]
@@ -134,7 +140,7 @@ export const IrrigationPage: React.FC = () => {
 
     setSubmittingLog(true);
     try {
-      const userId = farmer?.user_id || 'default_farmer';
+      const userId = farmer?.user_id;
       await api.logIrrigationEvent(
         {
           field_id: activeFieldId,
@@ -162,7 +168,7 @@ export const IrrigationPage: React.FC = () => {
 
     setSimulating(true);
     try {
-      const userId = farmer?.user_id || 'default_farmer';
+      const userId = farmer?.user_id;
       const res = await api.simulateWhatIf(
         {
           field_id: activeFieldId,
@@ -242,7 +248,7 @@ export const IrrigationPage: React.FC = () => {
       <AgriculturalPageHero
         category="SMART WATER MANAGEMENT"
         title="Irrigation Intelligence"
-        description="Digital Irrigation Advisor combining real-time weather, FAO-56 crop evapotranspiration water balance, rainfall forecasts, and frozen short-horizon ML predictions."
+        description="Review soil moisture and local weather to plan when to water."
         imageSrc="/images/irrigation.webp"
       />
 
@@ -334,7 +340,7 @@ export const IrrigationPage: React.FC = () => {
         <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-            <span>{error}</span>
+            <span>{error} <a className="underline" href="/profile">Manage fields</a></span>
           </div>
           <Button variant="outline" size="sm" onClick={() => fetchIntelligence()}>
             Retry

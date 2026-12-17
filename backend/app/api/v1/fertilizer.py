@@ -23,7 +23,9 @@ from ...services.ocr_service import OCRSoilTestService
 from ...services.cv_service import CVService
 from ...services.agriculture.soil_context import SoilContextService
 
-router = APIRouter(prefix="/fertilizer", tags=["fertilizer"])
+from .activity import AnalysisRoute
+
+router = APIRouter(route_class=AnalysisRoute, prefix="/fertilizer", tags=["fertilizer"])
 
 
 @router.post(
@@ -85,7 +87,7 @@ async def get_soil_context(payload: SoilContextRequest):
     summary="Search nearby fertilizer & agro-input suppliers",
     description="Locates nearby fertilizer and agricultural suppliers around user GPS coordinates using OpenStreetMap (OSM) or configured provider."
 )
-async def get_suppliers(
+def get_suppliers(
     latitude: float,
     longitude: float,
     radius_km: float = 5.0,
@@ -113,7 +115,7 @@ async def get_suppliers(
     summary="Search nearby fertilizer & agro-input shops (POST)",
     description="POST endpoint for finding nearby fertilizer suppliers around GPS location."
 )
-async def find_nearby_shops(payload: NearbyShopsRequest):
+def find_nearby_shops(payload: NearbyShopsRequest):
     """POST endpoint to search nearby suppliers."""
     try:
         provider = SupplierProviderFactory.get_provider()

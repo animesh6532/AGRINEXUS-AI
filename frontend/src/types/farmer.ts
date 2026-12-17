@@ -112,6 +112,7 @@ export interface FarmerProfile {
   preferred_language: string;
   timezone?: string;
   location?: string;
+  primary_crop?: string;
   preferred_units?: string;
   farms: FarmRecord[];
   created_at?: string;

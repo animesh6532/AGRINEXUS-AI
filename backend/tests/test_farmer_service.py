@@ -3,6 +3,7 @@ Unit tests for Farmer Profile, Farm, Field, Crop, and Farm Intelligence endpoint
 """
 
 import pytest
+from tests.identity import register_headers
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -44,17 +45,18 @@ client = TestClient(app)
 
 def test_farmer_profile_create_and_get():
     # 1. Get default profile
-    res = client.get("/api/v1/farmer/profile", headers={"X-User-ID": "test_user_1"})
+    headers = register_headers(client, "test_user_1")
+    res = client.get("/api/v1/farmer/profile", headers=headers)
     assert res.status_code == 200
     data = res.json()
-    assert data["user_id"] == "test_user_1"
+    assert data["user_id"] == client.get("/api/v1/auth/me", headers=headers).json()["user"]["id"]
     assert data["full_name"] in ("Default Farmer", "Test User 1")
 
     # 2. Update profile
     update_res = client.put(
         "/api/v1/farmer/profile",
         json={"full_name": "Animesh Farmer", "preferred_language": "bn"},
-        headers={"X-User-ID": "test_user_1"},
+        headers=headers,
     )
     assert update_res.status_code == 200
     updated_data = update_res.json()
@@ -63,7 +65,7 @@ def test_farmer_profile_create_and_get():
 
 
 def test_farm_field_crop_hierarchy_and_dashboard():
-    headers = {"X-User-ID": "test_user_scenario1"}
+    headers = register_headers(client, "test_user_scenario1")
 
     # Step 1: Create Farm
     farm_res = client.post(
@@ -179,7 +181,7 @@ def test_farm_field_crop_hierarchy_and_dashboard():
 
 
 def test_edit_crop_updates_intelligence():
-    headers = {"X-User-ID": "test_user_scenario2"}
+    headers = register_headers(client, "test_user_scenario2")
 
     # Setup Farm + Field + Rice
     farm = client.post("/api/v1/farmer/farms", json={"farm_name": "Farm X", "latitude": 22.0, "longitude": 88.0, "area_value": 2.0}, headers=headers).json()
@@ -202,8 +204,8 @@ def test_edit_crop_updates_intelligence():
 
 
 def test_authorization_isolation():
-    headers_user_a = {"X-User-ID": "user_a"}
-    headers_user_b = {"X-User-ID": "user_b"}
+    headers_user_a = register_headers(client, "user_a")
+    headers_user_b = register_headers(client, "user_b")
 
     # User A creates farm
     farm_a_res = client.post(
@@ -229,7 +231,7 @@ def test_authorization_isolation():
 
 
 def test_null_soil_updates_and_provenance():
-    headers = {"X-User-ID": "soil_test_user"}
+    headers = register_headers(client, "soil_test_user")
 
     farm_res = client.post(
         "/api/v1/farmer/farms",
@@ -271,7 +273,7 @@ def test_null_soil_updates_and_provenance():
 
 
 def test_area_unit_conversions():
-    headers = {"X-User-ID": "area_test_user"}
+    headers = register_headers(client, "area_test_user")
 
     farm_ha_res = client.post(
         "/api/v1/farmer/farms",
@@ -285,7 +287,7 @@ def test_area_unit_conversions():
 
 
 def test_canonical_summary_and_multi_farm_switching():
-    headers = {"X-User-ID": "multi_farm_user"}
+    headers = register_headers(client, "multi_farm_user")
 
     # Step 1: Create Farm A (2 fields, 2 active crops on field 1, 1 active crop on field 2)
     farm_a = client.post(

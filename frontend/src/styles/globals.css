@@ -234,3 +234,28 @@ html {
     display: block !important;
   }
 }
+
+@layer base {
+  button:enabled, summary { cursor: pointer; }
+  :where(button, a, summary, input, select, textarea):focus-visible {
+    outline: 3px solid #61974d;
+    outline-offset: 3px;
+  }
+}
+
+@layer components {
+  .glass-input {
+    background: white;
+    border: 1px solid #cbd6cb;
+    min-height: 44px;
+    transition: border-color .15s ease;
+  }
+  .glass-input:focus { border-color: #347347; }
+  .workspace :where(h1, h2, h3, p) { overflow-wrap: anywhere; }
+  .workspace :where(.grid > *) { min-width: 0; }
+}
+
+@media (max-width: 639px) {
+  .glass-input { font-size: 1rem; }
+  .workspace :is(.text-\[10px\], .text-\[11px\]) { font-size: .75rem; line-height: 1.45; }
+}

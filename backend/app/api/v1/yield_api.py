@@ -6,7 +6,9 @@ from fastapi import APIRouter, HTTPException, status
 from ...schemas.yield_schema import YieldPredictRequest, YieldPredictResponse
 from ...services.model_registry import ModelRegistry
 
-router = APIRouter(prefix="/yield", tags=["yield"])
+from .activity import AnalysisRoute
+
+router = APIRouter(route_class=AnalysisRoute, prefix="/yield", tags=["yield"])
 
 
 @router.post(

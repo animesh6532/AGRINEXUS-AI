@@ -145,6 +145,12 @@ class FieldUpdate(BaseModel):
 
 
 class FieldResponse(BaseModel):
+    boundary_geojson: Optional[Any] = None
+    observations: List[Dict[str, Any]] = []
+    centroid_lat: Optional[float] = None
+    centroid_lng: Optional[float] = None
+    perimeter_m: Optional[float] = None
+    geometry_source: Optional[str] = None
     id: int
     farm_id: int
     field_name: str
@@ -179,21 +185,27 @@ class FarmBase(BaseModel):
 
 
 class FarmCreate(FarmBase):
-    pass
+    model_config = ConfigDict(str_strip_whitespace=True, allow_inf_nan=False)
+    farm_name: str = PydanticField(..., min_length=1, max_length=150)
+    latitude: float = PydanticField(..., ge=-90, le=90)
+    longitude: float = PydanticField(..., ge=-180, le=180)
+    area_value: float = PydanticField(..., gt=0)
+    area_unit: str = PydanticField("acre", min_length=1, max_length=30)
 
 
 class FarmUpdate(BaseModel):
-    farm_name: Optional[str] = None
+    farm_name: str = PydanticField(None, min_length=1, max_length=150)
     location_name: Optional[str] = None
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
-    area_value: Optional[float] = None
-    area_unit: Optional[str] = None
+    latitude: float = PydanticField(None, ge=-90, le=90)
+    longitude: float = PydanticField(None, ge=-180, le=180)
+    area_value: float = PydanticField(None, gt=0)
+    area_unit: str = PydanticField(None, min_length=1, max_length=30)
     soil_type_manual: Optional[str] = None
     water_source: Optional[str] = None
     irrigation_method: Optional[str] = None
     ownership_type: Optional[str] = None
     notes: Optional[str] = None
+    model_config = ConfigDict(str_strip_whitespace=True, allow_inf_nan=False)
 
 
 class FarmResponse(FarmBase):
@@ -213,6 +225,7 @@ class FarmerProfileBase(BaseModel):
     email: Optional[str] = None
     preferred_language: str = "en"
     timezone: Optional[str] = "Asia/Kolkata"
+    primary_crop: Optional[str] = PydanticField(None, max_length=100)
     location: Optional[str] = None
     preferred_units: Optional[str] = "acre"
 
@@ -222,13 +235,15 @@ class FarmerProfileCreate(FarmerProfileBase):
 
 
 class FarmerProfileUpdate(BaseModel):
-    full_name: Optional[str] = None
-    phone: Optional[str] = None
+    full_name: str = PydanticField(None, min_length=2, max_length=150)
+    phone: Optional[str] = PydanticField(None, max_length=30)
     email: Optional[str] = None
-    preferred_language: Optional[str] = None
-    timezone: Optional[str] = None
-    location: Optional[str] = None
-    preferred_units: Optional[str] = None
+    preferred_language: str = PydanticField(None, min_length=1, max_length=20)
+    timezone: str = PydanticField(None, min_length=1, max_length=50)
+    primary_crop: Optional[str] = PydanticField(None, max_length=100)
+    location: Optional[str] = PydanticField(None, max_length=250)
+    preferred_units: str = PydanticField(None, min_length=1, max_length=30)
+    model_config = ConfigDict(str_strip_whitespace=True, allow_inf_nan=False)
 
 
 class FarmerProfileResponse(FarmerProfileBase):

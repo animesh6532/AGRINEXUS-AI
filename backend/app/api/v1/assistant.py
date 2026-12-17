@@ -11,25 +11,27 @@ Provides production-quality endpoints for global AI Copilot interaction:
 - POST /api/v1/assistant/conversations/{id}/title: Update conversation title.
 """
 
-from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile, File, Form, status
+import json
+import uuid
+from typing import Any, Dict, List, Optional, Literal
+from starlette.concurrency import run_in_threadpool
+from app.core.config import settings
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.logging import logger
-from app.database.connection import get_db
-from app.database.models import Conversation, Message, FarmerProfile
+from app.core.dependencies import get_db
+from app.database.models import Conversation, Message, FarmActivityEvent
 from app.services.assistant_orchestrator import AssistantOrchestrator
 from app.services.model_registry import ModelRegistry
 
 
+from .auth import get_current_user_id
+
 router = APIRouter(prefix="/assistant", tags=["assistant"])
 
-
-def get_current_user_id(x_user_id: Optional[str] = Header(None, alias="X-User-ID")) -> str:
-    """Extract authenticated user identity from X-User-ID header or fallback default."""
-    return x_user_id or "default_user"
 
 
 class PageContextPayload(BaseModel):
@@ -119,40 +121,42 @@ def stream_copilot_chat(
 async def analyze_image_with_copilot(
     file: UploadFile = File(...),
     conversation_id: Optional[str] = Form(None),
-    analysis_type: str = Form("disease"),  # "disease" or "pest"
+    analysis_type: Literal["disease", "pest"] = Form("disease"),
     user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Upload plant leaf/pest photo, run ML prediction, and return grounded findings card."""
+    if file.content_type not in settings.ALLOWED_IMAGE_TYPES:
+        raise HTTPException(415, "Please upload a supported image.")
+    limit = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    contents = await file.read(limit + 1)
+    if not contents or len(contents) > limit:
+        raise HTTPException(413 if contents else 400, "Invalid image size.")
+    if conversation_id and not db.query(Conversation).filter_by(id=conversation_id, user_id=user_id).first():
+        raise HTTPException(404, "Conversation not found.")
+    registry = ModelRegistry()
+    pest = analysis_type == "pest"
     try:
-        contents = await file.read()
-        if len(contents) == 0:
-            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        result = await run_in_threadpool(registry.predict_pest_visual if pest else registry.predict_disease, contents)
+    except RuntimeError as exc:
+        raise HTTPException(503, "Image analysis is unavailable.") from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(400, "Cannot read this image.") from exc
 
-        reg = ModelRegistry()
-        if analysis_type == "pest":
-            prediction = reg.predict_pest_visual(contents)
-            summary_text = f"Pest Analysis Result: Detected **{prediction.get('predicted_pest', 'Unknown Insect')}** with {prediction.get('confidence', 0)*100:.1f}% confidence."
-        else:
-            prediction = reg.predict_disease(contents)
-            summary_text = f"Disease Diagnosis Result: Detected **{prediction.get('predicted_disease', 'Healthy/Unknown')}** with {prediction.get('confidence', 0)*100:.1f}% confidence."
-
-
-        prompt_msg = f"Analyze attached plant image ({file.filename})"
-        res = AssistantOrchestrator.process_chat(
-            user_id=user_id,
-            message=prompt_msg,
-            conversation_id=conversation_id,
-        )
-
-        res["content"] = f"{summary_text}\n\n{res['content']}"
-        res["metadata"] = {"card_type": "image_analysis_card", "prediction": prediction}
-        return res
-    except Exception as exc:
-        logger.error("Image analysis copilot error: %s", exc, exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Image inspection failed: {str(exc)}",
-        )
+    label = result["predicted_pest" if pest else "predicted_disease"]
+    title = "Pest identification" if pest else "Plant health"
+    summary = f"{title}: {label} ({result['confidence']:.1%} model confidence)."
+    conversation = AssistantOrchestrator.get_or_create_conversation(user_id, conversation_id, db=db)
+    if not conversation_id:
+        conversation.title = title
+    db.add(Message(id=str(uuid.uuid4()), conversation_id=conversation.id, role="user",
+                   content=f"Uploaded image for {analysis_type} analysis"))
+    reply = Message(id=str(uuid.uuid4()), conversation_id=conversation.id, role="assistant",
+                    content=summary, metadata_json=json.dumps({"analysis_type": analysis_type,
+                                                               "label": label, "confidence": result["confidence"]}))
+    db.add(reply)
+    db.add(FarmActivityEvent(user_id=user_id, event_type="ANALYSIS", title=title, description=summary))
+    db.commit()
+    return reply.to_dict()
 
 
 @router.get(

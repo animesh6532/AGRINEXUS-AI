@@ -1,3 +1,4 @@
+import { sessionToken, clearSession } from './session';
 import type {
   AppHealthResponse,
   ModelsHealthResponse,
@@ -41,9 +42,22 @@ import type {
   WhatIfSimulationResponse,
 } from '../types/api';
 
-const BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
+const BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
-class ApiClientError extends Error {
+async function request(url: string, init?: RequestInit) {
+  const response = await fetch(url, init);
+  if (response.status === 401 && init?.headers) {
+    const sent = new Headers(init.headers).get('Authorization');
+    const current = sessionToken();
+    if (current && sent === 'Bearer ' + current) {
+      clearSession();
+      window.dispatchEvent(new Event('agrinexus:expired'));
+    }
+  }
+  return response;
+}
+
+export class ApiClientError extends Error {
   statusCode: number;
   details?: any;
 
@@ -61,7 +75,13 @@ async function handleResponse<T>(response: Response): Promise<T> {
     let detailsObj: any = null;
     try {
       const errData = await response.json();
-      if (errData.detail) {
+      if (Array.isArray(errData.details)) {
+        detailsObj = errData.details;
+        errorDetail = errData.details.map((item: {msg: string}) => item.msg).join(' ');
+      } else if (Array.isArray(errData.detail)) {
+        detailsObj = errData.detail;
+        errorDetail = errData.detail.map((item: {msg: string}) => item.msg).join(' ');
+      } else if (errData.detail) {
         errorDetail = typeof errData.detail === 'string' ? errData.detail : JSON.stringify(errData.detail);
         detailsObj = errData.detail;
       } else if (errData.error) {
@@ -79,15 +99,12 @@ async function handleResponse<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-function getAuthHeaders(userId?: string, contentType?: string): Record<string, string> {
+function getAuthHeaders(_userId?: string, contentType?: string): Record<string, string> {
   const headers: Record<string, string> = {};
   if (contentType) headers['Content-Type'] = contentType;
-  const token = localStorage.getItem('agrinexus_token');
+  const token = sessionToken();
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
-  }
-  if (userId) {
-    headers['X-User-ID'] = userId;
   }
   return headers;
 }
@@ -97,8 +114,21 @@ export const api = {
   // ------------------------------------------------------------------
   // Auth Endpoints (/api/v1/auth)
   // ------------------------------------------------------------------
+  async recoverAccount(payload: { email: string } | { token: string; password: string }) {
+    const endpoint = 'token' in payload ? 'reset-password' : 'forgot-password';
+    const res = await request(BASE_URL + '/api/v1/auth/' + endpoint, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    return handleResponse(res);
+  },
+
+  async getHistory() {
+    const res = await request(BASE_URL + '/api/v1/farmer/history', { headers: getAuthHeaders() });
+    return handleResponse<{ id: number; title: string; description: string; created_at: string }[]>(res);
+  },
+
   async registerUser(payload: any): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/auth/register`, {
+    const res = await request(`${BASE_URL}/api/v1/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -107,7 +137,7 @@ export const api = {
   },
 
   async loginUser(payload: any): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/auth/login`, {
+    const res = await request(`${BASE_URL}/api/v1/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -116,7 +146,7 @@ export const api = {
   },
 
   async getCurrentUser(): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/auth/me`, {
+    const res = await request(`${BASE_URL}/api/v1/auth/me`, {
       headers: getAuthHeaders(),
     });
     return handleResponse<any>(res);
@@ -125,13 +155,19 @@ export const api = {
   // ------------------------------------------------------------------
   // System & Health Endpoints
   // ------------------------------------------------------------------
+  async getReadiness() {
+    const response = await request(BASE_URL + '/health/ready');
+    if (!response.ok && response.status !== 503) throw new Error('Readiness check failed.');
+    return response.json() as Promise<{status: string; database: string}>;
+  },
+
   async getAppHealth(): Promise<AppHealthResponse> {
-    const res = await fetch(`${BASE_URL}/health`);
+    const res = await request(`${BASE_URL}/health`);
     return handleResponse<AppHealthResponse>(res);
   },
 
   async getModelsHealth(): Promise<ModelsHealthResponse> {
-    const res = await fetch(`${BASE_URL}/api/v1/models/health`);
+    const res = await request(`${BASE_URL}/api/v1/models/health`);
     return handleResponse<ModelsHealthResponse>(res);
   },
 
@@ -139,25 +175,25 @@ export const api = {
   // ML Inference Services (/api/v1)
   // ------------------------------------------------------------------
   async predictCrop(payload: CropRecommendationRequest): Promise<CropRecommendationResponse> {
-    const res = await fetch(`${BASE_URL}/api/v1/crop/recommend`, {
+    const res = await request(`${BASE_URL}/api/v1/crop/recommend`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(undefined, 'application/json'),
       body: JSON.stringify(payload),
     });
     return handleResponse<CropRecommendationResponse>(res);
   },
 
   async predictCropSmart(payload: SmartCropRequest): Promise<SmartCropResponse> {
-    const res = await fetch(`${BASE_URL}/api/v1/crop/recommend-smart`, {
+    const res = await request(`${BASE_URL}/api/v1/crop/recommend-smart`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(undefined, 'application/json'),
       body: JSON.stringify(payload),
     });
     return handleResponse<SmartCropResponse>(res);
   },
 
   async getCropImage(cropId: string, refresh: boolean = false): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/images/crop/${encodeURIComponent(cropId)}?refresh=${refresh}`);
+    const res = await request(`${BASE_URL}/api/v1/images/crop/${encodeURIComponent(cropId)}?refresh=${refresh}`);
     return handleResponse<any>(res);
   },
 
@@ -167,24 +203,25 @@ export const api = {
     formData.append('file', file);
 
     const url = `${BASE_URL}/api/v1/disease/predict?include_gradcam=${includeGradcam}`;
-    const res = await fetch(url, {
+    const res = await request(url, {
       method: 'POST',
+      headers: getAuthHeaders(),
       body: formData,
     });
     return handleResponse<DiseasePredictResponse>(res);
   },
 
   async predictFertilizer(payload: FertilizerRecommendRequest): Promise<FertilizerRecommendResponse> {
-    const res = await fetch(`${BASE_URL}/api/v1/fertilizer/recommend`, {
+    const res = await request(`${BASE_URL}/api/v1/fertilizer/recommend`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(undefined, 'application/json'),
       body: JSON.stringify(payload),
     });
     return handleResponse<FertilizerRecommendResponse>(res);
   },
 
   async resolveFertilizerImage(fertilizerName: string): Promise<FertilizerImageResponse> {
-    const res = await fetch(`${BASE_URL}/api/v1/fertilizer/resolve-image`, {
+    const res = await request(`${BASE_URL}/api/v1/fertilizer/resolve-image`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fertilizer_name: fertilizerName }),
@@ -193,7 +230,7 @@ export const api = {
   },
 
   async getSoilContext(latitude: number, longitude: number): Promise<SoilContextResponse> {
-    const res = await fetch(`${BASE_URL}/api/v1/fertilizer/soil-context`, {
+    const res = await request(`${BASE_URL}/api/v1/fertilizer/soil-context`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ latitude, longitude }),
@@ -208,12 +245,12 @@ export const api = {
       radius_km: radiusKm.toString(),
       sort_by: sortBy,
     });
-    const res = await fetch(`${BASE_URL}/api/v1/fertilizer/suppliers?${params.toString()}`);
+    const res = await request(`${BASE_URL}/api/v1/fertilizer/suppliers?${params.toString()}`);
     return handleResponse<NearbyShopsResponse>(res);
   },
 
   async findNearbyShops(latitude: number, longitude: number, radiusKm: number = 5.0, sortBy: string = 'nearest'): Promise<NearbyShopsResponse> {
-    const res = await fetch(`${BASE_URL}/api/v1/fertilizer/nearby-shops`, {
+    const res = await request(`${BASE_URL}/api/v1/fertilizer/nearby-shops`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ latitude, longitude, radius_km: radiusKm, sort_by: sortBy }),
@@ -224,7 +261,7 @@ export const api = {
   async ocrSoilReport(file: File): Promise<OCRSoilReportResponse> {
     const formData = new FormData();
     formData.append('file', file);
-    const res = await fetch(`${BASE_URL}/api/v1/fertilizer/ocr-soil-report`, {
+    const res = await request(`${BASE_URL}/api/v1/fertilizer/ocr-soil-report`, {
       method: 'POST',
       body: formData,
     });
@@ -234,7 +271,7 @@ export const api = {
   async soilVisualScan(file: File): Promise<SoilVisualScanResponse> {
     const formData = new FormData();
     formData.append('file', file);
-    const res = await fetch(`${BASE_URL}/api/v1/fertilizer/soil-visual-scan`, {
+    const res = await request(`${BASE_URL}/api/v1/fertilizer/soil-visual-scan`, {
       method: 'POST',
       body: formData,
     });
@@ -243,9 +280,9 @@ export const api = {
 
 
   async predictIrrigation(payload: IrrigationPredictionRequest): Promise<IrrigationPredictionResponse> {
-    const res = await fetch(`${BASE_URL}/api/v1/irrigation/predict`, {
+    const res = await request(`${BASE_URL}/api/v1/irrigation/predict`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(undefined, 'application/json'),
       body: JSON.stringify(payload),
     });
     return handleResponse<IrrigationPredictionResponse>(res);
@@ -257,8 +294,7 @@ export const api = {
     lon?: number,
     userId?: string
   ): Promise<IrrigationIntelligenceResponse> {
-    const headers: Record<string, string> = {};
-    if (userId) headers['X-User-ID'] = userId;
+    const headers = getAuthHeaders(userId);
 
     const params: string[] = [];
     if (fieldId !== undefined) params.push(`field_id=${fieldId}`);
@@ -266,7 +302,7 @@ export const api = {
     if (lon !== undefined) params.push(`lon=${lon}`);
 
     const queryString = params.length > 0 ? `?${params.join('&')}` : '';
-    const res = await fetch(`${BASE_URL}/api/v1/irrigation/intelligence${queryString}`, { headers });
+    const res = await request(`${BASE_URL}/api/v1/irrigation/intelligence${queryString}`, { headers });
     return handleResponse<IrrigationIntelligenceResponse>(res);
   },
 
@@ -274,10 +310,9 @@ export const api = {
     payload: IrrigationLogCreate,
     userId?: string
   ): Promise<IrrigationLogResponse> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (userId) headers['X-User-ID'] = userId;
+    const headers = getAuthHeaders(userId, 'application/json');
 
-    const res = await fetch(`${BASE_URL}/api/v1/irrigation/log`, {
+    const res = await request(`${BASE_URL}/api/v1/irrigation/log`, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
@@ -289,10 +324,9 @@ export const api = {
     fieldId: number,
     userId?: string
   ): Promise<IrrigationLogResponse[]> {
-    const headers: Record<string, string> = {};
-    if (userId) headers['X-User-ID'] = userId;
+    const headers = getAuthHeaders(userId);
 
-    const res = await fetch(`${BASE_URL}/api/v1/irrigation/logs?field_id=${fieldId}`, { headers });
+    const res = await request(`${BASE_URL}/api/v1/irrigation/logs?field_id=${fieldId}`, { headers });
     return handleResponse<IrrigationLogResponse[]>(res);
   },
 
@@ -300,10 +334,9 @@ export const api = {
     payload: WhatIfSimulationRequest,
     userId?: string
   ): Promise<WhatIfSimulationResponse> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (userId) headers['X-User-ID'] = userId;
+    const headers = getAuthHeaders(userId, 'application/json');
 
-    const res = await fetch(`${BASE_URL}/api/v1/irrigation/simulate`, {
+    const res = await request(`${BASE_URL}/api/v1/irrigation/simulate`, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
@@ -315,35 +348,36 @@ export const api = {
     const formData = new FormData();
     formData.append('file', file);
 
-    const res = await fetch(`${BASE_URL}/api/v1/pest/predict`, {
+    const res = await request(`${BASE_URL}/api/v1/pest/predict`, {
       method: 'POST',
+      headers: getAuthHeaders(),
       body: formData,
     });
     return handleResponse<VisualPestPredictResponse>(res);
   },
 
   async predictPestRisk(payload: PestRiskRequest): Promise<PestRiskResponse> {
-    const res = await fetch(`${BASE_URL}/api/v1/pest/risk`, {
+    const res = await request(`${BASE_URL}/api/v1/pest/risk`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(undefined, 'application/json'),
       body: JSON.stringify(payload),
     });
     return handleResponse<PestRiskResponse>(res);
   },
 
   async analyzeSoil(payload: SoilAnalysisRequest): Promise<SoilAnalysisResponse> {
-    const res = await fetch(`${BASE_URL}/api/v1/soil/analyze`, {
+    const res = await request(`${BASE_URL}/api/v1/soil/analyze`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(undefined, 'application/json'),
       body: JSON.stringify(payload),
     });
     return handleResponse<SoilAnalysisResponse>(res);
   },
 
   async predictYield(payload: YieldPredictionRequest): Promise<YieldPredictionResponse> {
-    const res = await fetch(`${BASE_URL}/api/v1/yield/predict`, {
+    const res = await request(`${BASE_URL}/api/v1/yield/predict`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(undefined, 'application/json'),
       body: JSON.stringify(payload),
     });
     return handleResponse<YieldPredictionResponse>(res);
@@ -356,7 +390,7 @@ export const api = {
     const formData = new FormData();
     formData.append('file', file, 'frame.jpg');
 
-    const res = await fetch(`${BASE_URL}/api/v1/disease/live`, {
+    const res = await request(`${BASE_URL}/api/v1/disease/live`, {
       method: 'POST',
       headers: { 'x-session-id': sessionId },
       body: formData,
@@ -368,7 +402,7 @@ export const api = {
     const formData = new FormData();
     formData.append('file', file, 'frame.jpg');
 
-    const res = await fetch(`${BASE_URL}/api/v1/pest/live`, {
+    const res = await request(`${BASE_URL}/api/v1/pest/live`, {
       method: 'POST',
       headers: { 'x-session-id': sessionId },
       body: formData,
@@ -377,26 +411,27 @@ export const api = {
   },
 
   getLiveWebSocketUrl(type: 'disease' | 'pest'): string {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = window.location.host;
-    return `${protocol}//${host}/ws/${type}/live`;
+    const target = new URL(BASE_URL || '/', window.location.origin);
+    target.protocol = target.protocol === 'https:' ? 'wss:' : 'ws:';
+    target.pathname = target.pathname.replace(/\/$/, '') + '/api/v1/ws/' + type + '/live';
+    return target.href;
   },
 
   // ------------------------------------------------------------------
   // Weather Intelligence (/api/weather)
   // ------------------------------------------------------------------
   async getWeatherCurrent(lat: number, lon: number): Promise<CurrentWeatherResponse> {
-    const res = await fetch(`${BASE_URL}/api/weather/current?latitude=${lat}&longitude=${lon}`);
+    const res = await request(`${BASE_URL}/api/weather/current?latitude=${lat}&longitude=${lon}`);
     return handleResponse<CurrentWeatherResponse>(res);
   },
 
   async getWeatherForecast(lat: number, lon: number, forecastDays: number = 7): Promise<WeatherForecastResponse> {
-    const res = await fetch(`${BASE_URL}/api/weather/forecast?latitude=${lat}&longitude=${lon}&forecast_days=${forecastDays}`);
+    const res = await request(`${BASE_URL}/api/weather/forecast?latitude=${lat}&longitude=${lon}&forecast_days=${forecastDays}`);
     return handleResponse<WeatherForecastResponse>(res);
   },
 
   async getWeatherInsights(lat: number, lon: number): Promise<WeatherInsightsResponse> {
-    const res = await fetch(`${BASE_URL}/api/weather/insights?latitude=${lat}&longitude=${lon}`);
+    const res = await request(`${BASE_URL}/api/weather/insights?latitude=${lat}&longitude=${lon}`);
     return handleResponse<WeatherInsightsResponse>(res);
   },
 
@@ -406,21 +441,21 @@ export const api = {
   async getMarketCommodities(state?: string): Promise<MarketCommoditiesResponse> {
     let url = `${BASE_URL}/api/market/commodities`;
     if (state) url += `?state=${encodeURIComponent(state)}`;
-    const res = await fetch(url);
+    const res = await request(url);
     return handleResponse<MarketCommoditiesResponse>(res);
   },
 
   async getMarketCurrent(commodity: string, state?: string): Promise<MarketPriceRecord> {
     let url = `${BASE_URL}/api/market/current?commodity=${encodeURIComponent(commodity)}`;
     if (state) url += `&state=${encodeURIComponent(state)}`;
-    const res = await fetch(url);
+    const res = await request(url);
     return handleResponse<MarketPriceRecord>(res);
   },
 
   async getMarketHistory(commodity: string, state?: string): Promise<MarketPriceRecord[]> {
     let url = `${BASE_URL}/api/market/history?commodity=${encodeURIComponent(commodity)}`;
     if (state) url += `&state=${encodeURIComponent(state)}`;
-    const res = await fetch(url);
+    const res = await request(url);
     return handleResponse<MarketPriceRecord[]>(res);
   },
 
@@ -432,7 +467,7 @@ export const api = {
   ): Promise<MarketForecastResponse> {
     let url = `${BASE_URL}/api/market/forecast?commodity=${encodeURIComponent(commodity)}&horizon=${horizon}&model=${model}`;
     if (state) url += `&state=${encodeURIComponent(state)}`;
-    const res = await fetch(url);
+    const res = await request(url);
     return handleResponse<MarketForecastResponse>(res);
   },
 
@@ -440,7 +475,7 @@ export const api = {
     let url = `${BASE_URL}/api/market/signals?commodity=${encodeURIComponent(commodity)}`;
     if (state) url += `&state=${encodeURIComponent(state)}`;
     if (model) url += `&model=${encodeURIComponent(model)}`;
-    const res = await fetch(url);
+    const res = await request(url);
     return handleResponse<MarketSignalsResponse>(res);
   },
 
@@ -448,14 +483,14 @@ export const api = {
   // Crop Calendar (/api/crop-calendar)
   // ------------------------------------------------------------------
   async getCropCalendarCatalogue(): Promise<CropCatalogResponse> {
-    const res = await fetch(`${BASE_URL}/api/crop-calendar`);
+    const res = await request(`${BASE_URL}/api/crop-calendar`);
     return handleResponse<CropCatalogResponse>(res);
   },
 
   async getCropSchedule(crop: string, sowingDate: string, season?: string): Promise<CropScheduleResponse> {
     let url = `${BASE_URL}/api/crop-calendar/${encodeURIComponent(crop)}/schedule?sowing_date=${sowingDate}`;
     if (season) url += `&season=${encodeURIComponent(season)}`;
-    const res = await fetch(url);
+    const res = await request(url);
     return handleResponse<CropScheduleResponse>(res);
   },
 
@@ -463,14 +498,14 @@ export const api = {
   // Farmer Profile & Personalized Farm Command Center (/api/v1/farmer)
   // ------------------------------------------------------------------
   async getFarmerProfile(userId?: string): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/profile`, {
+    const res = await request(`${BASE_URL}/api/v1/farmer/profile`, {
       headers: getAuthHeaders(userId),
     });
     return handleResponse<any>(res);
   },
 
   async updateFarmerProfile(payload: any, userId?: string): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/profile`, {
+    const res = await request(`${BASE_URL}/api/v1/farmer/profile`, {
       method: 'PUT',
       headers: getAuthHeaders(userId, 'application/json'),
       body: JSON.stringify(payload),
@@ -504,7 +539,7 @@ export const api = {
       url += `?${params.join('&')}`;
     }
 
-    const res = await fetch(url, {
+    const res = await request(url, {
       headers: getAuthHeaders(userId),
     });
     return handleResponse<any>(res);
@@ -512,7 +547,7 @@ export const api = {
 
 
   async createFarm(payload: any, userId?: string): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/farms`, {
+    const res = await request(`${BASE_URL}/api/v1/farmer/farms`, {
       method: 'POST',
       headers: getAuthHeaders(userId, 'application/json'),
       body: JSON.stringify(payload),
@@ -521,7 +556,7 @@ export const api = {
   },
 
   async updateFarm(farmId: number, payload: any, userId?: string): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/farms/${farmId}`, {
+    const res = await request(`${BASE_URL}/api/v1/farmer/farms/${farmId}`, {
       method: 'PUT',
       headers: getAuthHeaders(userId, 'application/json'),
       body: JSON.stringify(payload),
@@ -530,7 +565,7 @@ export const api = {
   },
 
   async deleteFarm(farmId: number, userId?: string): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/farms/${farmId}`, {
+    const res = await request(`${BASE_URL}/api/v1/farmer/farms/${farmId}`, {
       method: 'DELETE',
       headers: getAuthHeaders(userId),
     });
@@ -538,7 +573,7 @@ export const api = {
   },
 
   async createField(payload: any, userId?: string): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/fields`, {
+    const res = await request(`${BASE_URL}/api/v1/farmer/fields`, {
       method: 'POST',
       headers: getAuthHeaders(userId, 'application/json'),
       body: JSON.stringify(payload),
@@ -547,7 +582,7 @@ export const api = {
   },
 
   async updateField(fieldId: number, payload: any, userId?: string): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/fields/${fieldId}`, {
+    const res = await request(`${BASE_URL}/api/v1/farmer/fields/${fieldId}`, {
       method: 'PUT',
       headers: getAuthHeaders(userId, 'application/json'),
       body: JSON.stringify(payload),
@@ -556,7 +591,7 @@ export const api = {
   },
 
   async deleteField(fieldId: number, userId?: string): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/fields/${fieldId}`, {
+    const res = await request(`${BASE_URL}/api/v1/farmer/fields/${fieldId}`, {
       method: 'DELETE',
       headers: getAuthHeaders(userId),
     });
@@ -564,7 +599,7 @@ export const api = {
   },
 
   async createCrop(payload: any, userId?: string): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/crops`, {
+    const res = await request(`${BASE_URL}/api/v1/farmer/crops`, {
       method: 'POST',
       headers: getAuthHeaders(userId, 'application/json'),
       body: JSON.stringify(payload),
@@ -573,7 +608,7 @@ export const api = {
   },
 
   async updateCrop(cropId: number, payload: any, userId?: string): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/crops/${cropId}`, {
+    const res = await request(`${BASE_URL}/api/v1/farmer/crops/${cropId}`, {
       method: 'PUT',
       headers: getAuthHeaders(userId, 'application/json'),
       body: JSON.stringify(payload),
@@ -582,7 +617,7 @@ export const api = {
   },
 
   async deleteCrop(cropId: number, userId?: string): Promise<any> {
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/crops/${cropId}`, {
+    const res = await request(`${BASE_URL}/api/v1/farmer/crops/${cropId}`, {
       method: 'DELETE',
       headers: getAuthHeaders(userId),
     });
@@ -590,9 +625,8 @@ export const api = {
   },
 
   async createObservation(payload: any, userId?: string): Promise<any> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (userId) headers['X-User-ID'] = userId;
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/observations`, {
+    const headers = getAuthHeaders(userId, 'application/json');
+    const res = await request(`${BASE_URL}/api/v1/farmer/observations`, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
@@ -601,9 +635,8 @@ export const api = {
   },
 
   async completeActionItem(actionId: string, status: string = 'DONE', userId?: string): Promise<any> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (userId) headers['X-User-ID'] = userId;
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/actions/${actionId}/complete`, {
+    const headers = getAuthHeaders(userId, 'application/json');
+    const res = await request(`${BASE_URL}/api/v1/farmer/actions/${actionId}/complete`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ status }),
@@ -612,16 +645,14 @@ export const api = {
   },
 
   async getNotificationPreferences(userId?: string): Promise<any> {
-    const headers: Record<string, string> = {};
-    if (userId) headers['X-User-ID'] = userId;
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/notifications/preferences`, { headers });
+    const headers = getAuthHeaders(userId);
+    const res = await request(`${BASE_URL}/api/v1/farmer/notifications/preferences`, { headers });
     return handleResponse<any>(res);
   },
 
   async updateNotificationPreferences(payload: any, userId?: string): Promise<any> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (userId) headers['X-User-ID'] = userId;
-    const res = await fetch(`${BASE_URL}/api/v1/farmer/notifications/preferences`, {
+    const headers = getAuthHeaders(userId, 'application/json');
+    const res = await request(`${BASE_URL}/api/v1/farmer/notifications/preferences`, {
       method: 'PUT',
       headers,
       body: JSON.stringify(payload),
@@ -638,13 +669,16 @@ export const api = {
       message: string;
       conversation_id?: string;
       page_context?: any;
+      field_id?: number;
+      crop_id?: number;
+      latitude?: number;
+      longitude?: number;
     },
     userId?: string
   ): Promise<any> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (userId) headers['X-User-ID'] = userId;
+    const headers = getAuthHeaders(userId, 'application/json');
 
-    const res = await fetch(`${BASE_URL}/api/v1/assistant/chat`, {
+    const res = await request(`${BASE_URL}/api/v1/assistant/chat`, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
@@ -657,15 +691,18 @@ export const api = {
       message: string;
       conversation_id?: string;
       page_context?: any;
+      field_id?: number;
+      crop_id?: number;
+      latitude?: number;
+      longitude?: number;
     },
     onEvent: (event: { event: string; data: any }) => void,
     userId?: string,
     signal?: AbortSignal
   ): Promise<void> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (userId) headers['X-User-ID'] = userId;
+    const headers = getAuthHeaders(userId, 'application/json');
 
-    const res = await fetch(`${BASE_URL}/api/v1/assistant/chat/stream`, {
+    const res = await request(`${BASE_URL}/api/v1/assistant/chat/stream`, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
@@ -684,16 +721,15 @@ export const api = {
     const reader = res.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
+    let currentEvent = 'message_delta';
 
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
+      buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
       buffer = lines.pop() || '';
 
-      let currentEvent = 'message_delta';
+
 
       for (const line of lines) {
         const trimmed = line.trim();
@@ -710,8 +746,10 @@ export const api = {
             // Keep string if not JSON
           }
           onEvent({ event: currentEvent, data: parsedData });
+          currentEvent = 'message_delta';
         }
       }
+      if (done) break;
     }
   },
 
@@ -723,13 +761,12 @@ export const api = {
   ): Promise<any> {
     const formData = new FormData();
     formData.append('file', file);
-    formData.append('task_type', taskType);
+    formData.append('analysis_type', taskType);
     if (conversationId) formData.append('conversation_id', conversationId);
 
-    const headers: Record<string, string> = {};
-    if (userId) headers['X-User-ID'] = userId;
+    const headers = getAuthHeaders(userId);
 
-    const res = await fetch(`${BASE_URL}/api/v1/assistant/analyze-image`, {
+    const res = await request(`${BASE_URL}/api/v1/assistant/analyze-image`, {
       method: 'POST',
       headers,
       body: formData,
@@ -738,23 +775,20 @@ export const api = {
   },
 
   async getCopilotConversations(userId?: string): Promise<any> {
-    const headers: Record<string, string> = {};
-    if (userId) headers['X-User-ID'] = userId;
-    const res = await fetch(`${BASE_URL}/api/v1/assistant/conversations`, { headers });
+    const headers = getAuthHeaders(userId);
+    const res = await request(`${BASE_URL}/api/v1/assistant/conversations`, { headers });
     return handleResponse<any>(res);
   },
 
   async getCopilotConversation(conversationId: string, userId?: string): Promise<any> {
-    const headers: Record<string, string> = {};
-    if (userId) headers['X-User-ID'] = userId;
-    const res = await fetch(`${BASE_URL}/api/v1/assistant/conversations/${conversationId}`, { headers });
+    const headers = getAuthHeaders(userId);
+    const res = await request(`${BASE_URL}/api/v1/assistant/conversations/${conversationId}`, { headers });
     return handleResponse<any>(res);
   },
 
   async deleteCopilotConversation(conversationId: string, userId?: string): Promise<any> {
-    const headers: Record<string, string> = {};
-    if (userId) headers['X-User-ID'] = userId;
-    const res = await fetch(`${BASE_URL}/api/v1/assistant/conversations/${conversationId}`, {
+    const headers = getAuthHeaders(userId);
+    const res = await request(`${BASE_URL}/api/v1/assistant/conversations/${conversationId}`, {
       method: 'DELETE',
       headers,
     });
@@ -766,10 +800,9 @@ export const api = {
     title: string,
     userId?: string
   ): Promise<any> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (userId) headers['X-User-ID'] = userId;
-    const res = await fetch(`${BASE_URL}/api/v1/assistant/conversations/${conversationId}/title`, {
-      method: 'PUT',
+    const headers = getAuthHeaders(userId, 'application/json');
+    const res = await request(`${BASE_URL}/api/v1/assistant/conversations/${conversationId}/title`, {
+      method: 'POST',
       headers,
       body: JSON.stringify({ title }),
     });

@@ -134,7 +134,9 @@ def test_osm_supplier_provider_rate_limited_429(mock_post):
         radius_km=5.0
     )
 
-    assert res["status"] in ["provider_limited", "error", "empty"]
+    assert res["status"] == "provider_limited"
+    assert not _SUPPLIER_CACHE
+    assert mock_post.call_count == 1
     assert res["count"] == 0
     assert "rate-limited" in (res["error_diagnostic"] or "").lower() or "unavailable" in (res["error_diagnostic"] or "").lower()
 

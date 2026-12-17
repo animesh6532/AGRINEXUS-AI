@@ -82,8 +82,17 @@ def test_fertilizer_resolve_image_endpoint(client):
 
 
 
-def test_fertilizer_nearby_shops_endpoint(client):
+def test_fertilizer_nearby_shops_endpoint(client, monkeypatch):
     """Test POST /api/v1/fertilizer/nearby-shops."""
+    from unittest.mock import Mock
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "SUPPLIER_PROVIDER", "osm")
+    response = Mock(status_code=200)
+    response.json.return_value = {"elements": [{
+        "type": "node", "id": 321, "lat": 18.521, "lon": 73.857,
+        "tags": {"shop": "agrarian", "name": "Test Agricultural Supplies"}
+    }]}
+    monkeypatch.setattr("requests.post", Mock(return_value=response))
     payload = {"latitude": 18.5204, "longitude": 73.8567, "radius_km": 25.0}
     response = client.post("/api/v1/fertilizer/nearby-shops", json=payload)
     assert response.status_code == 200
@@ -196,3 +205,16 @@ def test_disease_image_unsupported_type(client):
     files = {"file": ("test.txt", io.BytesIO(b"hello text"), "text/plain")}
     response = client.post("/api/v1/disease/predict", files=files)
     assert response.status_code == 415
+
+
+def test_signed_analysis_only_visible_to_its_owner(client):
+    from tests.identity import register_headers
+    a = register_headers(client, "analysis_owner")
+    b = register_headers(client, "second_account")
+    payload = {"N": 90, "P": 42, "K": 43, "temperature": 20.87,
+               "humidity": 82, "ph": 6.5, "rainfall": 202.9}
+    prediction = client.post("/api/v1/crop/recommend", headers=a, json=payload)
+    assert prediction.status_code == 200
+    url = "/api/v1/farmer/history"
+    assert client.get(url, headers=b).json() == []
+    assert client.get(url, headers=a).json()[0]["description"] == prediction.json()["prediction"]

@@ -42,7 +42,7 @@ const GREETING_MESSAGE: AssistantMessage = {
 
 export const FarmAICopilotProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
-  const userId = user?.email || 'default_farmer';
+  const userId = user?.id;
   const pageContext = usePageContext();
 
   const [isOpen, setIsOpen] = useState<boolean>(false);
@@ -61,6 +61,7 @@ export const FarmAICopilotProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Fetch conversations history
   const fetchConversations = useCallback(async () => {
+    if (!userId) return;
     try {
       const data = await api.getCopilotConversations(userId);
       if (Array.isArray(data)) {
@@ -174,7 +175,9 @@ export const FarmAICopilotProvider: React.FC<{ children: React.ReactNode }> = ({
       };
 
       // Append user message immediately
-      setMessages((prev) => [...prev, userMsg]);
+      setMessages(prev => [...prev, userMsg.content ? userMsg : {
+        ...userMsg, content: 'Uploaded image for ' + (attachment?.taskType || 'disease') + ' analysis'
+      }]);
 
       setIsStreaming(true);
       setCurrentToolStatus(attachment ? `Analyzing ${attachment.taskType || 'plant'} image...` : 'Thinking...');
@@ -184,31 +187,19 @@ export const FarmAICopilotProvider: React.FC<{ children: React.ReactNode }> = ({
 
       try {
         let actualConvId = activeConversationId;
-        let imageAnalysisContext = '';
-
-        // Handle image attachment first if provided
+        let combinedMessage = userMsg.content;
         if (attachment?.file) {
-          try {
-            const imgRes = await api.analyzeCopilotImage(
-              attachment.file,
-              attachment.taskType || 'disease',
-              activeConversationId || undefined,
-              userId
-            );
-            if (imgRes.conversation_id) {
-              actualConvId = imgRes.conversation_id;
-              setActiveConversationId(imgRes.conversation_id);
-            }
-            if (imgRes.explanation) {
-              imageAnalysisContext = `\n[Uploaded Image Analysis: ${imgRes.task_type.toUpperCase()} Prediction: ${imgRes.prediction} (Confidence: ${imgRes.confidence})]\n`;
-            }
-          } catch (imgErr: any) {
-            console.error('Image analysis error:', imgErr);
-            setCurrentToolStatus(null);
-          }
+          const reply: AssistantMessage = await api.analyzeCopilotImage(
+            attachment.file, attachment.taskType || 'disease', activeConversationId || undefined, userId
+          );
+          if (controller.signal.aborted) return;
+          actualConvId = reply.conversation_id;
+          setActiveConversationId(actualConvId);
+          setMessages(previous => [...previous, reply]);
+          await fetchConversations();
+          if (!userMsg.content) return;
+          combinedMessage += '\nImage analysis: ' + reply.content;
         }
-
-        const combinedMessage = (userMsg.content + imageAnalysisContext).trim();
 
         const assistantMsgId = `asst_${Date.now()}`;
         const placeholderAssistantMsg: AssistantMessage = {
@@ -229,7 +220,18 @@ export const FarmAICopilotProvider: React.FC<{ children: React.ReactNode }> = ({
           {
             message: combinedMessage,
             conversation_id: actualConvId || undefined,
-            page_context: pageContext,
+            field_id: pageContext.selected_field_id,
+            crop_id: pageContext.selected_crop_id,
+            latitude: pageContext.selected_location?.latitude,
+            longitude: pageContext.selected_location?.longitude,
+            page_context: {
+              route: pageContext.route,
+              page_name: pageContext.page_name,
+              crop_name: pageContext.selected_crop_name,
+              location_name: pageContext.selected_location?.displayName,
+              field_id: pageContext.selected_field_id,
+              crop_id: pageContext.selected_crop_id,
+            },
           },
           (evt) => {
             const { event, data } = evt;
@@ -262,7 +264,7 @@ export const FarmAICopilotProvider: React.FC<{ children: React.ReactNode }> = ({
                 prev.map((msg) => {
                   if (msg.id !== assistantMsgId) return msg;
                   const updatedCalls = (msg.tool_calls || []).map((call) =>
-                    call.tool_name === data.tool_name
+                    (!data.tool_name || call.tool_name === data.tool_name)
                       ? { ...call, result: data.result, status: data.status || 'success' }
                       : call
                   );
@@ -271,7 +273,7 @@ export const FarmAICopilotProvider: React.FC<{ children: React.ReactNode }> = ({
               );
             } else if (event === 'message_delta') {
               setCurrentToolStatus(null);
-              const deltaText = typeof data === 'string' ? data : data?.content || '';
+              const deltaText = typeof data === 'string' ? data : data?.delta ?? data?.content ?? '';
               setMessages((prev) =>
                 prev.map((msg) =>
                   msg.id === assistantMsgId
@@ -290,6 +292,7 @@ export const FarmAICopilotProvider: React.FC<{ children: React.ReactNode }> = ({
                       ? {
                           ...msg,
                           content: data.content || msg.content,
+                          metadata: data.metadata ?? msg.metadata,
                           actions: data.actions || msg.actions || [],
                           sources: data.sources || msg.sources || [],
                           tool_summary: data.tool_summary || msg.tool_summary || [],

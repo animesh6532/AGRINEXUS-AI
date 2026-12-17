@@ -3,6 +3,7 @@ Unit tests for Irrigation Intelligence & Water Management System endpoints.
 """
 
 import pytest
+from tests.identity import register_headers
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -43,10 +44,25 @@ def setup_db():
 client = TestClient(app)
 
 
-def test_irrigation_intelligence_auto_profile():
-    headers = {"X-User-ID": "irrigation_test_user_1"}
+def test_irrigation_requires_real_farm_and_planting():
+    headers = register_headers(client, "irrigation_test_user_1")
 
-    # Fetch intelligence (should auto-create default farm/field if none exist)
+    url = "/api/v1/irrigation/intelligence"
+    assert client.get(url, headers=headers).status_code == 422
+    with TestingSessionLocal() as session:
+        assert session.query(models.Farm).count() == 0
+    farm = client.post("/api/v1/farmer/farms", headers=headers, json={
+        "farm_name": "North Farm", "latitude": 22.5, "longitude": 88.5, "area_value": 2.0
+    }).json()
+    field = client.post("/api/v1/farmer/fields", headers=headers, json={
+        "farm_id": farm["id"], "field_name": "First field", "area_value": 1.0
+    }).json()
+    assert client.get(url, headers=headers).status_code == 422
+    crop = client.post("/api/v1/farmer/crops", headers=headers, json={
+        "field_id": field["id"], "crop_name": "Rice", "growth_stage": "Vegetative", "status": "ACTIVE"
+    })
+    assert crop.status_code == 200
+    assert client.get(url + "?field_id=999999", headers=headers).status_code == 422
     res = client.get("/api/v1/irrigation/intelligence", headers=headers)
     assert res.status_code == 200
     data = res.json()
@@ -66,7 +82,7 @@ def test_irrigation_intelligence_auto_profile():
 
 
 def test_irrigation_logging_flow():
-    headers = {"X-User-ID": "irrigation_log_user"}
+    headers = register_headers(client, "irrigation_log_user")
 
     # Setup Farm & Field
     farm = client.post(
@@ -108,7 +124,7 @@ def test_irrigation_logging_flow():
 
 
 def test_what_if_simulation():
-    headers = {"X-User-ID": "sim_user"}
+    headers = register_headers(client, "sim_user")
 
     farm = client.post(
         "/api/v1/farmer/farms",
@@ -132,6 +148,9 @@ def test_what_if_simulation():
         },
         headers=headers,
     )
+    other = register_headers(client, "other_owner")
+    denied = client.post("/api/v1/irrigation/simulate", json={"field_id": field["id"]}, headers=other)
+    assert denied.status_code == 404
     assert sim_res.status_code == 200
     sim_data = sim_res.json()
 

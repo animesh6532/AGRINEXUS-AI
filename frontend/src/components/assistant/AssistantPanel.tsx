@@ -39,7 +39,7 @@ export const AssistantPanel: React.FC = () => {
   if (isMinimized) {
     return (
       <div
-        className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-950/90 backdrop-blur-xl border border-emerald-500/40 text-emerald-100 text-xs font-semibold shadow-2xl hover:bg-emerald-900 cursor-pointer transition-all duration-200 animate-fade-in"
+        className="fixed bottom-24 md:bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-950/90 backdrop-blur-xl border border-emerald-500/40 text-emerald-100 text-xs font-semibold shadow-2xl hover:bg-emerald-900 cursor-pointer transition-all duration-200 animate-fade-in"
         onClick={openAssistant}
       >
         <div className="relative flex items-center justify-center w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400">

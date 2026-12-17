@@ -24,15 +24,15 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setIsLoading(true);
     try {
       // 1. Check API Liveness
-      const appHealth = await api.getAppHealth();
-      const connected = appHealth && appHealth.status === 'healthy';
+      const appHealth = await api.getReadiness();
+      const connected = appHealth && appHealth.database === 'online';
       setIsApiConnected(connected);
 
       // 2. Check Models Readiness
       const mHealth = await api.getModelsHealth();
       setModelStatus(mHealth);
       
-      const ready = mHealth && mHealth.status === 'healthy';
+      const ready = connected && mHealth && mHealth.status === 'healthy';
       setIsModelSystemReady(ready);
       setLastChecked(new Date());
     } catch {

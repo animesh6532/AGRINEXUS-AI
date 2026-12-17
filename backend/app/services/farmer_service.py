@@ -37,6 +37,9 @@ class FarmerRepository:
     ) -> models.FarmerProfile:
         profile = self.db.query(models.FarmerProfile).filter(models.FarmerProfile.user_id == user_id).first()
         if not profile:
+            account = self.db.get(models.User, user_id)
+            if account:
+                full_name, email = account.full_name, account.email
             profile = models.FarmerProfile(
                 user_id=user_id,
                 full_name=full_name,
@@ -50,18 +53,50 @@ class FarmerRepository:
             logger.info(f"Created new farmer profile for user_id: {user_id}")
         return profile
 
+    @staticmethod
+    def serialize_profile(profile, all_farms):
+        profile_dict = profile.to_dict()
+        profile_dict["farms"] = [
+            {
+                **f.to_dict(),
+                "fields": [
+                    {
+                        **fl.to_dict(),
+                        "plantings": [cp.to_dict() for cp in fl.plantings],
+                        "observations": [ob.to_dict() for ob in fl.observations],
+                    }
+                    for fl in f.fields
+                ],
+            }
+            for f in all_farms
+        ]
+
+        return profile_dict
+
+    def profile_snapshot(self, profile):
+        from sqlalchemy.orm import selectinload
+
+        fields = selectinload(models.Farm.fields)
+        farms = (self.db.query(models.Farm)
+                 .filter(models.Farm.farmer_id == profile.id)
+                 .options(fields.selectinload(models.Field.plantings),
+                          fields.selectinload(models.Field.observations))
+                 .order_by(models.Farm.id).all())
+        return self.serialize_profile(profile, farms)
+
     def update_profile(self, user_id: str, profile_data: dict) -> models.FarmerProfile:
         try:
             profile = self.get_or_create_profile(user_id)
-            for key, val in profile_data.items():
-                if hasattr(profile, key) and val is not None:
-                    setattr(profile, key, val)
-
-            # Sync full_name to User model if updated
-            if "full_name" in profile_data and profile_data["full_name"]:
-                user = self.db.query(models.User).filter(models.User.id == user_id).first()
-                if user:
-                    user.full_name = profile_data["full_name"]
+            account = self.db.get(models.User, user_id)
+            for key in ("phone", "location", "primary_crop"):
+                if key in profile_data:
+                    setattr(profile, key, profile_data[key] or None)
+            for key in ("full_name", "preferred_language", "timezone", "preferred_units"):
+                if profile_data.get(key):
+                    setattr(profile, key, profile_data[key])
+            if account:
+                account.full_name = profile.full_name
+                profile.email = account.email
 
             profile.updated_at = datetime.now(timezone.utc)
             self.db.commit()
@@ -270,6 +305,10 @@ class FarmerRepository:
                 .first()
             )
             if not field:
+                return None
+
+            planting_id = obs_data.get("crop_planting_id")
+            if planting_id is not None and not any(p.id == planting_id for p in field.plantings):
                 return None
 
             obs = models.PlantObservation(
@@ -644,8 +683,8 @@ class FarmIntelligenceService:
         data_quality = self._calculate_data_quality(profile, all_farms, fields, active_crops, current_weather, market_watch)
 
         # Calculate Summaries & Canonical Metrics
-        total_area = sum(f.area_value for f in all_farms) if all_farms else 0.0
         area_unit = all_farms[0].area_unit if all_farms else "acre"
+        total_area = round(sum(f.total_area_m2 for f in all_farms) / models.normalize_area_to_m2(1, area_unit), 6)
 
         distinct_crop_fields = len(set(c.field_id for c in active_crops))
 
@@ -685,21 +724,7 @@ class FarmIntelligenceService:
         }
 
         # Build profile response dict
-        profile_dict = profile.to_dict()
-        profile_dict["farms"] = [
-            {
-                **f.to_dict(),
-                "fields": [
-                    {
-                        **fl.to_dict(),
-                        "plantings": [cp.to_dict() for cp in fl.plantings],
-                        "observations": [ob.to_dict() for ob in fl.observations],
-                    }
-                    for fl in f.fields
-                ],
-            }
-            for f in all_farms
-        ]
+        profile_dict = FarmerRepository.serialize_profile(profile, all_farms)
 
         return {
             "farmer": profile_dict,

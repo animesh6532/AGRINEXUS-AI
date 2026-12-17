@@ -110,7 +110,7 @@ export const LiveCameraPage: React.FC = () => {
       <AgriculturalPageHero
         category="LIVE VISION"
         title="AI Field Vision Studio"
-        description="Real-time video frame inference with OpenCV image quality inspection gates, temporal prediction smoothing, and instant disease/pest detection."
+        description="Use your camera to inspect leaves and pests."
         imageSrc="/images/smart-farming.webp"
       />
 

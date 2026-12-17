@@ -131,6 +131,7 @@ def test_smart_crop_partial_data_missing_pk(client):
 
 def test_suitability_engine_unit_logic():
     """Unit test suitability engine scoring and factor breakdown."""
+    from datetime import date
     rice_profile = get_crop_profile("rice")
     assert rice_profile is not None
 
@@ -143,7 +144,7 @@ def test_suitability_engine_unit_logic():
         data_available=True
     )
     soil_ctx = SoilContextService.get_soil_context(22.72, 88.48, user_ph=6.5)
-    season_info = SeasonEngine.get_season_info(22.72, 88.48, state="West Bengal")
+    season_info = SeasonEngine.get_season_info(22.72, 88.48, state="West Bengal", as_of_date=date(2026, 7, 1))
 
     result = CropSuitabilityEngine.evaluate_crop(
         profile=rice_profile,

@@ -51,14 +51,14 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
   const { user, updateProfile } = useAuth();
   const { location } = useLocationContext();
 
-  const userId = user?.id || user?.email || 'default_farmer';
+  const userId = user?.id;
 
   const [farmer, setFarmer] = useState<FarmerProfile | null>(null);
   const [dashboardData, setDashboardData] = useState<FarmDashboardResponse | null>(null);
 
   const [selectedFarmId, setSelectedFarmId] = useState<number | null>(() => {
     try {
-      const saved = localStorage.getItem('agrinexus.selected_farm_id.v1');
+      const saved = localStorage.getItem('agrinexus.selected_farm_id.v1.' + userId);
       return saved ? Number(saved) : null;
     } catch {
       return null;
@@ -76,9 +76,14 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const requestIdRef = React.useRef<number>(0);
 
+  const profileRequest = React.useRef(0);
   const fetchProfile = useCallback(async () => {
+    if (!userId) return;
     try {
+      const id = ++profileRequest.current;
       const data = await api.getFarmerProfile(userId);
+      if (id !== profileRequest.current) return;
+      setIsLoading(false);
       setFarmer(data);
       if (data && data.full_name) {
         updateProfile({ name: data.full_name });
@@ -94,6 +99,7 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
       overrideFieldId?: number,
       locationOverride?: { latitude: number; longitude: number; displayName?: string }
     ) => {
+      if (!userId) return;
       const currentRequestId = ++requestIdRef.current;
       setIsRefreshing(true);
       setError(null);
@@ -110,10 +116,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         setDashboardData(data);
         if (data.farmer) {
-          setFarmer(data.farmer);
-          if (data.farmer.full_name) {
-            updateProfile({ name: data.farmer.full_name });
-          }
+          setFarmer(previous => previous ?? data.farmer);
+
 
           // Sync selected farm & field entities from dashboard response
           const returnedFarms = data.farmer.farms || [];
@@ -122,7 +126,7 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
             setSelectedFarm(match);
             setSelectedFarmId(match.id);
             try {
-              localStorage.setItem('agrinexus.selected_farm_id.v1', String(match.id));
+              localStorage.setItem('agrinexus.selected_farm_id.v1.' + userId, String(match.id));
             } catch {
               // Ignore
             }
@@ -131,12 +135,17 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
               const fieldMatch = match.fields.find((fl: FieldRecord) => fl.id === (data.selected_field_id || fieldId)) || match.fields[0];
               setSelectedField(fieldMatch);
               setSelectedFieldId(fieldMatch.id);
+              const plantings: CropPlanting[] = fieldMatch.plantings ?? [];
+              setSelectedCrop(previous => plantings.find(c => c.id === previous?.id) ??
+                plantings.find(c => c.status === 'ACTIVE') ?? null);
             } else {
+              setSelectedCrop(null);
               setSelectedField(null);
               setSelectedFieldId(null);
             }
           } else {
             setSelectedFarm(null);
+            setSelectedCrop(null);
             setSelectedFarmId(null);
             setSelectedField(null);
             setSelectedFieldId(null);
@@ -156,14 +165,11 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
     [userId, selectedFarmId, selectedFieldId, updateProfile]
   );
 
+  useEffect(() => { void fetchProfile(); }, [fetchProfile]);
+
   // Clear state when user identity changes
   useEffect(() => {
-    setFarmer(null);
-    setDashboardData(null);
-    setSelectedFarm(null);
-    setSelectedField(null);
-    setSelectedCrop(null);
-    setIsLoading(true);
+    if (!userId) return;
     fetchDashboard();
   }, [userId, fetchDashboard]);
 
@@ -174,13 +180,13 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
       setSelectedFarmId(farmId);
       if (farmId) {
         try {
-          localStorage.setItem('agrinexus.selected_farm_id.v1', String(farmId));
+          localStorage.setItem('agrinexus.selected_farm_id.v1.' + userId, String(farmId));
         } catch {
           // Ignore
         }
       } else {
         try {
-          localStorage.removeItem('agrinexus.selected_farm_id.v1');
+          localStorage.removeItem('agrinexus.selected_farm_id.v1.' + userId);
         } catch {
           // Ignore
         }
@@ -205,11 +211,12 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
     setIsRefreshing(true);
     try {
       const updated = await api.updateFarmerProfile(data, userId);
+      ++profileRequest.current;
       setFarmer(updated);
       if (updated && updated.full_name) {
         updateProfile({ name: updated.full_name });
       }
-      await fetchDashboard(undefined, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
+      void fetchDashboard(undefined, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
     } catch (err: any) {
       setError(err.message || 'Failed to save farmer profile.');
       throw err;
@@ -228,7 +235,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
         result = await api.createFarm(data, userId);
       }
       setSelectedFarm(result);
-      await fetchDashboard(undefined, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
+      await fetchProfile();
+      void fetchDashboard(result.id, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
       return result;
     } catch (err: any) {
       setError(err.message || 'Failed to save farm.');
@@ -248,7 +256,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
         result = await api.createField(data, userId);
       }
       setSelectedField(result);
-      await fetchDashboard(undefined, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
+      await fetchProfile();
+      void fetchDashboard(undefined, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
       return result;
     } catch (err: any) {
       setError(err.message || 'Failed to save field.');
@@ -268,7 +277,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
         result = await api.createCrop(data, userId);
       }
       setSelectedCrop(result);
-      await fetchDashboard(undefined, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
+      await fetchProfile();
+      void fetchDashboard(undefined, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
       return result;
     } catch (err: any) {
       setError(err.message || 'Failed to save crop planting.');
@@ -283,7 +293,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       await api.deleteFarm(farmId, userId);
       if (selectedFarm?.id === farmId) setSelectedFarm(null);
-      await fetchDashboard(undefined, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
+      await fetchProfile();
+      void fetchDashboard(undefined, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
       return true;
     } catch (err: any) {
       setError(err.message || 'Failed to delete farm.');
@@ -298,7 +309,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       await api.deleteField(fieldId, userId);
       if (selectedField?.id === fieldId) setSelectedField(null);
-      await fetchDashboard(undefined, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
+      await fetchProfile();
+      void fetchDashboard(undefined, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
       return true;
     } catch (err: any) {
       setError(err.message || 'Failed to delete field.');
@@ -313,7 +325,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       await api.deleteCrop(cropId, userId);
       if (selectedCrop?.id === cropId) setSelectedCrop(null);
-      await fetchDashboard(undefined, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
+      await fetchProfile();
+      void fetchDashboard(undefined, undefined, location ? { latitude: location.latitude, longitude: location.longitude, displayName: location.displayName } : undefined);
       return true;
     } catch (err: any) {
       setError(err.message || 'Failed to delete crop planting.');
@@ -337,7 +350,8 @@ export const FarmerProfileProvider: React.FC<{ children: React.ReactNode }> = ({
   const saveObservation = async (data: any): Promise<any> => {
     try {
       const res = await api.createObservation(data, userId);
-      await fetchDashboard();
+      await fetchProfile();
+      void fetchDashboard();
       return res;
     } catch (err: any) {
       console.error('Failed to save plant observation:', err);

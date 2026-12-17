@@ -49,7 +49,7 @@ export const SoilPage: React.FC = () => {
       <AgriculturalPageHero
         category="FIELD INTELLIGENCE"
         title="Soil Organic Carbon Analysis"
-        description="Soil-science-inspired evaluation estimating Soil Organic Carbon (SOC in g/kg) with 95% residual confidence intervals using the LUCAS topsoil pipeline."
+        description="Estimate soil organic carbon from your soil measurements."
         imageSrc="/images/soil-intelligence.webp"
       />
 
