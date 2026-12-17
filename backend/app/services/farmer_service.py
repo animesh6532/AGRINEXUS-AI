@@ -480,7 +480,12 @@ class FarmIntelligenceService:
         self.action_plan_service = ActionPlanService()
         self.notification_dispatcher = NotificationDispatcher(db=db)
 
-    async def get_dashboard(self, user_id: str, location_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    async def get_dashboard(
+        self,
+        user_id: str,
+        location_override: Optional[Dict[str, Any]] = None,
+        farm_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
         """Aggregate full personalized farm intelligence for the Farm Command Center."""
         profile = self.repo.get_or_create_profile(user_id)
 
@@ -496,23 +501,33 @@ class FarmIntelligenceService:
                 if planting.status == "ACTIVE":
                     active_crops.append(planting)
 
-        # Primary location resolution (Canonical Location System)
-        primary_farm = farms[0] if farms else None
+        # Canonical Farm Location Resolution (never overwrites DB farm record)
+        primary_farm = (
+            next((f for f in farms if f.id == farm_id), farms[0])
+            if farms and farm_id is not None
+            else (farms[0] if farms else None)
+        )
         lat = primary_farm.latitude if primary_farm else 22.5726
         lon = primary_farm.longitude if primary_farm else 88.3639
-        location_name = primary_farm.location_name if primary_farm else "North 24 Parganas, West Bengal"
+        location_name = (
+            primary_farm.location_name
+            if primary_farm and primary_farm.location_name
+            else (profile.location if profile.location else "Not Configured")
+        )
+        location_source = "FARM_RECORD" if primary_farm else ("REGISTERED_PROFILE" if profile.location else "DEFAULT")
 
         if location_override and "latitude" in location_override and "longitude" in location_override:
             lat = float(location_override["latitude"])
             lon = float(location_override["longitude"])
             if "displayName" in location_override and location_override["displayName"]:
                 location_name = location_override["displayName"]
+            location_source = "SELECTED_FARM_OVERRIDE"
 
         location_info = {
             "latitude": lat,
             "longitude": lon,
             "display_name": location_name,
-            "source": "PROFILE" if primary_farm else "DEFAULT",
+            "source": location_source,
         }
 
         # Fetch Weather safely
@@ -615,7 +630,20 @@ class FarmIntelligenceService:
             }
             rec = self.notification_dispatcher.dispatch_alert(profile, raw_dict)
             if rec:
-                dispatched_alerts.append(rec.to_dict())
+                rec_dict = rec.to_dict()
+                sev = (rec_dict.get("severity") or "INFO").lower()
+                prio_label = (
+                    "Critical"
+                    if sev == "critical"
+                    else "High"
+                    if sev == "high"
+                    else "Moderate"
+                    if sev in ("medium", "moderate")
+                    else "Info"
+                )
+                rec_dict["priority"] = prio_label
+                rec_dict["timestamp"] = rec_dict.get("created_at")
+                dispatched_alerts.append(rec_dict)
 
         # Fetch observations
         obs_records = []
@@ -637,7 +665,15 @@ class FarmIntelligenceService:
         )
 
         # Calculate Data Quality & Completeness
-        data_quality = self._calculate_data_quality(farms, fields, active_crops, current_weather, market_watch)
+        data_quality = self._calculate_data_quality(
+            profile,
+            farms,
+            fields,
+            active_crops,
+            current_weather,
+            market_watch,
+            has_location_override=bool(location_override),
+        )
 
         # Calculate Summaries
         total_area = sum(f.area_value for f in farms) if farms else 0.0
@@ -647,8 +683,18 @@ class FarmIntelligenceService:
         today_rain = f"{current_weather.get('precipitation', 0)} mm" if current_weather else "0 mm"
 
         weather_status_str = f"{today_temp} • Rain {today_rain}" if current_weather else "Weather telemetry unavailable"
-        soil_status_str = "Soil lab data recorded" if any(f.soil_test_available for f in fields) else "Soil test recommended"
-        water_status_str = f"Monitoring {len(active_crops)} active crop field(s)" if active_crops else "No active crops registered"
+        if not fields:
+            soil_status_str = "No fields registered"
+        elif any(f.soil_test_available for f in fields):
+            soil_status_str = "Soil lab data recorded"
+        else:
+            soil_status_str = "Soil test recommended"
+        active_field_ids = {c.field_id for c in active_crops}
+        water_status_str = (
+            f"Monitoring {len(active_field_ids)} active crop field(s)"
+            if active_crops
+            else "No active crops registered"
+        )
         avail_markets = [m for m in market_watch if m.get("available")]
         market_status_str = f"Tracking {len(avail_markets)} crop market(s)" if avail_markets else ("No market data for current crop" if active_crops else "No active crops registered")
 
@@ -1322,13 +1368,32 @@ class FarmIntelligenceService:
 
     def _calculate_data_quality(
         self,
+        profile: models.FarmerProfile,
         farms: List[models.Farm],
         fields: List[models.Field],
         crops: List[models.CropPlanting],
         current_wx: Optional[Dict[str, Any]],
         market_watch: List[Dict[str, Any]],
+        has_location_override: bool = False,
     ) -> Dict[str, Any]:
         missing = []
+        has_real_name = bool(
+            profile.full_name
+            and profile.full_name.strip()
+            and profile.full_name.strip() not in ("Default Farmer", "Farmer User")
+        )
+        has_contact = bool((profile.phone and profile.phone.strip()) or (profile.email and profile.email.strip()))
+        has_registered_location = bool(
+            (profile.location and profile.location.strip())
+            or any(f.location_name and f.location_name.strip() for f in farms)
+        )
+
+        if not has_real_name:
+            missing.append("Farmer full name")
+        if not has_contact:
+            missing.append("Contact phone or email")
+        if not has_registered_location:
+            missing.append("Registered farm/farmer address")
         if not farms:
             missing.append("Farm profile")
         if not fields:
@@ -1337,33 +1402,61 @@ class FarmIntelligenceService:
             missing.append("Active crop cultivation")
 
         soil_tested = any(f.soil_test_available for f in fields) if fields else False
+        has_partial_soil = any(
+            f.ph is not None
+            or f.nitrogen is not None
+            or f.phosphorus is not None
+            or f.potassium is not None
+            or f.organic_carbon is not None
+            for f in fields
+        )
         if not soil_tested:
             missing.append("Soil test lab measurements")
 
         npk_count = 0
         if fields:
             f0 = fields[0]
-            if f0.nitrogen is not None: npk_count += 1
-            if f0.phosphorus is not None: npk_count += 1
-            if f0.potassium is not None: npk_count += 1
+            if f0.nitrogen is not None:
+                npk_count += 1
+            if f0.phosphorus is not None:
+                npk_count += 1
+            if f0.potassium is not None:
+                npk_count += 1
 
-        total_points = 6
-        points = 0
-        if farms: points += 1
-        if fields: points += 1
-        if crops: points += 1
-        if current_wx: points += 1
-        if soil_tested: points += 1
-        if market_watch: points += 1
+        checks = [
+            has_real_name,
+            has_contact,
+            has_registered_location,
+            bool(farms),
+            bool(fields),
+            bool(crops),
+            soil_tested,
+            current_wx is not None,
+        ]
+        completeness_pct = round((sum(1 for c in checks if c) / len(checks)) * 100.0, 1)
 
-        completeness_pct = round((points / total_points) * 100.0, 1)
+        if not fields:
+            soil_availability = "Unavailable (No fields registered)"
+        elif soil_tested:
+            soil_availability = "Measured (Lab Test)"
+        elif has_partial_soil:
+            soil_availability = "Estimated / Partial (Lab Recommended)"
+        else:
+            soil_availability = "Unavailable (Lab Test Recommended)"
+
+        if has_location_override:
+            location_confidence = "Selected Location (Map/Search)"
+        elif farms:
+            location_confidence = "High (Saved Farm Coordinates)"
+        else:
+            location_confidence = "Default (No Farm Configured)"
 
         return {
-            "location_confidence": "High (Canonical GPS/Map)" if farms else "Default",
+            "location_confidence": location_confidence,
             "weather_freshness": "Fresh (Open-Meteo)" if current_wx else "Unavailable",
-            "soil_availability": "Measured" if soil_tested else "Partially available / Lab recommended",
-            "npk_availability": f"{npk_count}/3 available",
-            "market_status": "Updated today" if market_watch else "Unavailable",
+            "soil_availability": soil_availability,
+            "npk_availability": f"{npk_count}/3 available" if fields else "0/3 (No fields)",
+            "market_status": "Updated today" if any(m.get("available") for m in market_watch) else ("Unavailable" if not crops else "No local mandi data"),
             "profile_completeness_pct": completeness_pct,
             "missing_fields": missing,
         }

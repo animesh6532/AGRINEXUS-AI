@@ -19,7 +19,8 @@ import { LocationMap } from './LocationMap';
 
 export const LocationPicker: React.FC = () => {
   const {
-    location: globalSavedLocation,
+    selectedFarmLocation: globalSavedLocation,
+    currentDeviceLocation,
     pendingLocation,
     setPendingLocation,
     isPickerOpen,
@@ -131,7 +132,7 @@ export const LocationPicker: React.FC = () => {
       const timer1 = setTimeout(() => setLocatingStep('Location found...'), 800);
       const timer2 = setTimeout(() => setLocatingStep('Finding place name...'), 1600);
 
-      const loc = await requestCurrentLocation();
+      const loc = await requestCurrentLocation({ applyToPending: true, forceFresh: true });
       clearTimeout(timer1);
       clearTimeout(timer2);
 
@@ -194,11 +195,16 @@ export const LocationPicker: React.FC = () => {
             </div>
             <div>
               <h3 className="font-extrabold text-base sm:text-lg font-editorial tracking-tight text-[#FAFBF7]">
-                SELECT FIELD LOCATION
+                SELECT FARM / FIELD LOCATION
               </h3>
               <p className="text-[10px] sm:text-xs text-[#D4E768] font-bold tracking-wider uppercase">
-                Search village, town, district or select directly on map
+                Search village, town, district or select on map (independent of device GPS)
               </p>
+              {currentDeviceLocation && (
+                <p className="text-[10px] text-emerald-300 mt-0.5">
+                  Current Device Location: {currentDeviceLocation.displayName}
+                </p>
+              )}
             </div>
           </div>
 

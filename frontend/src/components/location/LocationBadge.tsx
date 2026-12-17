@@ -1,14 +1,38 @@
 import React from 'react';
-import { MapPin, Navigation, ChevronDown } from 'lucide-react';
+import { MapPin, Navigation, ChevronDown, LocateFixed } from 'lucide-react';
 import { useLocationContext } from '../../context/LocationContext';
+import type { UserLocation } from '../../types/location';
 
 interface LocationBadgeProps {
   variant?: 'pill' | 'button' | 'card' | 'compact' | 'sidebar' | 'sidebar-collapsed';
+  mode?: 'farm' | 'current';
+  fallbackLabel?: string;
   className?: string;
 }
 
-export const LocationBadge: React.FC<LocationBadgeProps> = ({ variant = 'pill', className = '' }) => {
-  const { location, openPicker, isLoading } = useLocationContext();
+function formatLocationLabel(loc: UserLocation | null): string | null {
+  if (!loc) return null;
+  if (loc.city && loc.state) {
+    return `${loc.city}, ${loc.state}`;
+  }
+  return loc.displayName;
+}
+
+export const LocationBadge: React.FC<LocationBadgeProps> = ({
+  variant = 'pill',
+  mode = 'farm',
+  fallbackLabel,
+  className = '',
+}) => {
+  const {
+    selectedFarmLocation,
+    currentDeviceLocation,
+    lastKnownDeviceLocation,
+    isLocatingDevice,
+    detectCurrentDeviceLocation,
+    openPicker,
+    isLoading,
+  } = useLocationContext();
 
   const getSourceLabel = (src?: string) => {
     switch (src) {
@@ -20,27 +44,68 @@ export const LocationBadge: React.FC<LocationBadgeProps> = ({ variant = 'pill', 
         return 'Map Selection';
       case 'manual':
         return 'Manual Entry';
+      case 'farm_record':
+        return 'Saved Farm Location';
       default:
-        return 'Field Location';
+        return 'Selected Farm Location';
     }
   };
 
-  const displayName = location
-    ? location.city && location.state
-      ? `${location.city}, ${location.state}`
-      : location.displayName
-    : 'Set Location';
+  if (mode === 'current') {
+    const currentLabel = formatLocationLabel(currentDeviceLocation);
+    const lastKnownLabel = formatLocationLabel(lastKnownDeviceLocation);
 
-  const shortCity = location
-    ? location.city || location.displayName.split(',')[0]
-    : 'Location not set';
+    const pillText = isLocatingDevice
+      ? 'Detecting GPS...'
+      : currentLabel
+      ? `Current: ${currentLabel}`
+      : lastKnownLabel
+      ? `Last known: ${lastKnownLabel}`
+      : 'Detect Current Location';
+
+    const titleText = currentDeviceLocation
+      ? `Verified Current Device Location: ${currentDeviceLocation.displayName} (Click to re-verify)`
+      : lastKnownDeviceLocation
+      ? `Last Known Device Location: ${lastKnownDeviceLocation.displayName}. Click to detect current location.`
+      : 'Click to detect your current physical device location via GPS';
+
+    return (
+      <button
+        type="button"
+        onClick={() => detectCurrentDeviceLocation({ forceFresh: true })}
+        disabled={isLocatingDevice}
+        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold transition-all duration-200 ${
+          currentDeviceLocation
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+            : 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
+        } ${className}`}
+        title={titleText}
+      >
+        <LocateFixed
+          className={`w-3.5 h-3.5 shrink-0 ${
+            isLocatingDevice ? 'animate-spin text-emerald-700' : currentDeviceLocation ? 'text-emerald-700' : 'text-amber-700'
+          }`}
+        />
+        <span className="truncate max-w-[170px] sm:max-w-[210px]">{pillText}</span>
+      </button>
+    );
+  }
+
+  const farmLocation = selectedFarmLocation;
+  const displayName = formatLocationLabel(farmLocation) || fallbackLabel || 'Set Farm Location';
+  const shortCity = farmLocation
+    ? farmLocation.city || farmLocation.displayName.split(',')[0]
+    : fallbackLabel
+    ? fallbackLabel.split(',')[0]
+    : 'Not set';
 
   if (variant === 'sidebar-collapsed') {
     return (
       <button
+        type="button"
         onClick={openPicker}
         className={`w-10 h-10 mx-auto rounded-2xl bg-[#112316] hover:bg-white/10 border border-white/10 flex items-center justify-center text-[#D4E768] transition-all group ${className}`}
-        title={location ? `Field Location: ${location.displayName}` : 'Change field location'}
+        title={farmLocation ? `Selected Farm Location: ${farmLocation.displayName}` : 'Set farm location'}
       >
         <MapPin className="w-4 h-4 group-hover:scale-110 transition-transform" />
       </button>
@@ -50,9 +115,10 @@ export const LocationBadge: React.FC<LocationBadgeProps> = ({ variant = 'pill', 
   if (variant === 'sidebar') {
     return (
       <button
+        type="button"
         onClick={openPicker}
         className={`w-full p-3 rounded-2xl bg-[#112316] hover:bg-[#162a1c] border border-white/10 hover:border-[#D4E768]/30 transition-all flex items-center justify-between text-left group ${className}`}
-        title="Click to select or update field location"
+        title="Click to select or update farm location"
       >
         <div className="flex items-center gap-2.5 min-w-0 pr-2">
           <div className="w-7 h-7 rounded-xl bg-[#D4E768]/15 text-[#D4E768] flex items-center justify-center shrink-0">
@@ -60,13 +126,13 @@ export const LocationBadge: React.FC<LocationBadgeProps> = ({ variant = 'pill', 
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className={`w-1.5 h-1.5 rounded-full ${location ? 'bg-[#D4E768]' : 'bg-white/30'}`} />
+              <span className={`w-1.5 h-1.5 rounded-full ${farmLocation || fallbackLabel ? 'bg-[#D4E768]' : 'bg-white/30'}`} />
               <span className="text-[10px] font-bold uppercase tracking-wider text-white/50 block truncate">
-                FIELD LOCATION
+                FARM LOCATION
               </span>
             </div>
             <p className="text-xs font-bold text-[#FAFBF7] truncate">
-              {isLoading ? 'Locating...' : shortCity}
+              {isLoading ? 'Updating...' : shortCity}
             </p>
           </div>
         </div>
@@ -78,9 +144,10 @@ export const LocationBadge: React.FC<LocationBadgeProps> = ({ variant = 'pill', 
   if (variant === 'compact') {
     return (
       <button
+        type="button"
         onClick={openPicker}
         className={`inline-flex items-center gap-1.5 text-xs font-semibold text-[#2F6B3C] hover:text-[#0B1C10] transition-colors ${className}`}
-        title="Change location"
+        title="Change farm location"
       >
         <MapPin className="w-3.5 h-3.5" />
         <span className="truncate max-w-[140px]">{displayName}</span>
@@ -101,21 +168,24 @@ export const LocationBadge: React.FC<LocationBadgeProps> = ({ variant = 'pill', 
             </div>
             <div>
               <span className="text-[10px] font-bold uppercase tracking-widest text-[#D4E768]/80 block">
-                Field Location
+                Selected Farm Location
               </span>
               <p className="text-sm font-bold text-[#FAFBF7] truncate max-w-[200px] sm:max-w-[280px]">
-                {location ? location.displayName : 'No field location set'}
+                {farmLocation ? farmLocation.displayName : fallbackLabel || 'No farm location set'}
               </p>
-              {location?.source && (
+              {farmLocation?.source && (
                 <span className="text-[10px] text-white/50 flex items-center gap-1 mt-0.5">
                   <Navigation className="w-2.5 h-2.5 text-[#D4E768]" />
-                  {getSourceLabel(location.source)}
+                  {getSourceLabel(farmLocation.source)}
                 </span>
               )}
             </div>
           </div>
-          <button className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-[#D4E768] hover:text-[#0B1C10] text-xs font-bold text-[#FAFBF7] transition-colors">
-            {location ? 'Change' : 'Set Location'}
+          <button
+            type="button"
+            className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-[#D4E768] hover:text-[#0B1C10] text-xs font-bold text-[#FAFBF7] transition-colors"
+          >
+            {farmLocation ? 'Change' : 'Set Location'}
           </button>
         </div>
       </div>
@@ -124,16 +194,16 @@ export const LocationBadge: React.FC<LocationBadgeProps> = ({ variant = 'pill', 
 
   return (
     <button
+      type="button"
       onClick={openPicker}
       className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#EEF3E8] hover:bg-[#E2E7DA] border border-[#E2E7DA] text-xs font-bold text-[#0B1C10] transition-all duration-200 group ${className}`}
-      title="Click to select or update field location"
+      title="Click to select or update farm location"
     >
-      <MapPin className="w-3.5 h-3.5 text-[#2F6B3C] group-hover:scale-110 transition-transform" />
+      <MapPin className="w-3.5 h-3.5 text-[#2F6B3C] group-hover:scale-110 transition-transform shrink-0" />
       <span className="truncate max-w-[160px] sm:max-w-[220px]">
-        {isLoading ? 'Locating...' : displayName}
+        {isLoading ? 'Updating...' : `Farm: ${displayName}`}
       </span>
-      <ChevronDown className="w-3 h-3 text-[#536056] group-hover:translate-y-0.5 transition-transform" />
+      <ChevronDown className="w-3 h-3 text-[#536056] group-hover:translate-y-0.5 transition-transform shrink-0" />
     </button>
   );
 };
-

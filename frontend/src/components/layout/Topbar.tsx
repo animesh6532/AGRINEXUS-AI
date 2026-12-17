@@ -11,8 +11,9 @@ export const Topbar: React.FC = () => {
   const location = useLocation();
   const { isApiConnected, isModelSystemReady, refreshHealth, isLoading } = useHealth();
   const { user } = useAuth();
-  const { farmer } = useFarmerProfile();
+  const { farmer, selectedFarm, farms } = useFarmerProfile();
   const avatarInitials = getAvatarInitials(farmer, user);
+  const savedFarmLabel = selectedFarm?.location_name || farms[0]?.location_name || undefined;
 
   const routeTitles: Record<string, { category: string; title: string; subtitle: string }> = {
     '/dashboard': {
@@ -114,9 +115,12 @@ export const Topbar: React.FC = () => {
       </div>
 
       {/* Controls & Live Indicators */}
-      <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-        {/* Real Location Selector Badge */}
-        <LocationBadge variant="pill" />
+      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        {/* Current Device Location Pill (Independent of Farm Location) */}
+        <LocationBadge variant="pill" mode="current" className="hidden md:inline-flex" />
+
+        {/* Selected Farm Location Selector Badge */}
+        <LocationBadge variant="pill" mode="farm" fallbackLabel={savedFarmLabel} />
 
         {/* System Health Status Indicator Pill */}
         <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#0B1C10] text-[#FAFBF7] border border-white/10 text-xs font-semibold">

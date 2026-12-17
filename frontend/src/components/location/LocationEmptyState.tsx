@@ -13,7 +13,14 @@ export const LocationEmptyState: React.FC<LocationEmptyStateProps> = ({
   title = 'WHERE IS YOUR FIELD?',
   subtitle = 'Set your field location to unlock localized weather telemetry, regional mandi pricing, pest outbreak risk modeling and precision nutrient recommendations.',
 }) => {
-  const { requestCurrentLocation, openPicker, isLoading, error } = useLocationContext();
+  const { requestCurrentLocation, saveLocation, openPicker, isLoading, error } = useLocationContext();
+
+  const handleUseCurrentLocation = async () => {
+    const detected = await requestCurrentLocation({ applyToPending: true, forceFresh: true });
+    if (detected) {
+      saveLocation(detected);
+    }
+  };
 
   return (
     <div
@@ -57,7 +64,7 @@ export const LocationEmptyState: React.FC<LocationEmptyStateProps> = ({
         {/* Action CTAs */}
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
           <button
-            onClick={requestCurrentLocation}
+            onClick={handleUseCurrentLocation}
             disabled={isLoading}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl bg-[#D4E768] text-[#0B1C10] font-extrabold text-xs tracking-wide hover:bg-[#c8db5b] transition-all shadow-lg active:scale-98 disabled:opacity-50"
           >

@@ -452,7 +452,13 @@ export const api = {
     return handleResponse<any>(res);
   },
 
-  async getFarmerDashboard(userId?: string, lat?: number, lon?: number, displayName?: string): Promise<any> {
+  async getFarmerDashboard(
+    userId?: string,
+    lat?: number,
+    lon?: number,
+    displayName?: string,
+    farmId?: number
+  ): Promise<any> {
     let url = `${BASE_URL}/api/v1/farmer/dashboard`;
     const params: string[] = [];
     if (lat !== undefined && lon !== undefined) {
@@ -460,6 +466,9 @@ export const api = {
     }
     if (displayName) {
       params.push(`display_name=${encodeURIComponent(displayName)}`);
+    }
+    if (farmId !== undefined) {
+      params.push(`farm_id=${farmId}`);
     }
     if (params.length > 0) {
       url += `?${params.join('&')}`;

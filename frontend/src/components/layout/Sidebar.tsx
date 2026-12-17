@@ -35,10 +35,11 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggle }) => {
   const { logout, user } = useAuth();
-  const { farmer } = useFarmerProfile();
+  const { farmer, selectedFarm, farms } = useFarmerProfile();
   const { isModelSystemReady } = useHealth();
   const avatarInitials = getAvatarInitials(farmer, user);
   const displayName = farmer?.full_name || user?.name || 'Farmer';
+  const savedFarmLabel = selectedFarm?.location_name || farms[0]?.location_name || undefined;
 
   // Keyboard shortcut Ctrl+B / Cmd+B to toggle sidebar
   useEffect(() => {
@@ -138,7 +139,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggle }) => {
 
         {/* Sidebar Location Entry (Section 60, 61, 62) */}
         <div className="px-0.5">
-          <LocationBadge variant={collapsed ? 'sidebar-collapsed' : 'sidebar'} />
+          <LocationBadge variant={collapsed ? 'sidebar-collapsed' : 'sidebar'} fallbackLabel={savedFarmLabel} />
         </div>
 
         {/* System Health Status Indicator */}

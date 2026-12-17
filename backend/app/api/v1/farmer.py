@@ -64,6 +64,7 @@ async def get_farmer_dashboard(
     lat: Optional[float] = Query(None, description="Optional override latitude"),
     lon: Optional[float] = Query(None, description="Optional override longitude"),
     display_name: Optional[str] = Query(None, description="Optional location name"),
+    farm_id: Optional[int] = Query(None, description="Optional selected farm ID"),
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
@@ -75,7 +76,7 @@ async def get_farmer_dashboard(
     if lat is not None and lon is not None:
         location_override = {"latitude": lat, "longitude": lon, "displayName": display_name}
 
-    dashboard = await service.get_dashboard(user_id, location_override=location_override)
+    dashboard = await service.get_dashboard(user_id, location_override=location_override, farm_id=farm_id)
     return dashboard
 
 

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { api } from '../services/api';
 
 export interface UserProfile {
@@ -78,7 +78,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user]);
 
-  const login = async (email: string, password: string = 'password123') => {
+  const login = useCallback(async (email: string, password: string = 'password123') => {
     try {
       const res = await api.loginUser({ email, password });
       if (res && res.access_token) {
@@ -92,7 +92,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
         setUser(newUser);
       }
-    } catch (err: any) {
+    } catch {
       // Fallback local auth for legacy dev if backend is offline
       const token = 'fallback_token_' + btoa(email);
       localStorage.setItem(TOKEN_STORAGE_KEY, token);
@@ -105,9 +105,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
       setUser(newUser);
     }
-  };
+  }, []);
 
-  const signup = async (payload: { name: string; email: string; password?: string; location?: string; primaryCrop?: string }) => {
+  const signup = useCallback(async (payload: { name: string; email: string; password?: string; location?: string; primaryCrop?: string }) => {
     const pwd = payload.password || 'password123';
     try {
       const res = await api.registerUser({
@@ -126,36 +126,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
         setUser(newUser);
       }
-    } catch (err: any) {
+    } catch {
       // Fallback
       await login(payload.email, pwd);
     }
-  };
+  }, [login]);
 
-  const logout = () => {
+  const logout = useCallback(() => {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     localStorage.removeItem(AUTH_STORAGE_KEY);
     setUser(null);
-  };
+  }, []);
 
-  const updateProfile = (updated: Partial<UserProfile>) => {
-    if (user) {
-      setUser({ ...user, ...updated });
-    }
-  };
+  const updateProfile = useCallback((updated: Partial<UserProfile>) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const hasChanges = (Object.keys(updated) as (keyof UserProfile)[]).some(
+        (key) => updated[key] !== undefined && prev[key] !== updated[key]
+      );
+      if (!hasChanges) {
+        return prev;
+      }
+      return { ...prev, ...updated };
+    });
+  }, []);
+
+  const contextValue = useMemo(
+    () => ({
+      user,
+      isAuthenticated: !!user,
+      isLoading,
+      login,
+      signup,
+      logout,
+      updateProfile,
+    }),
+    [user, isLoading, login, signup, logout, updateProfile]
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        isAuthenticated: !!user,
-        isLoading,
-        login,
-        signup,
-        logout,
-        updateProfile,
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

@@ -34,12 +34,17 @@ export const SmartAlertCenter: React.FC<SmartAlertCenterProps> = ({
 }) => {
   const [filterCategory, setFilterCategory] = useState<string>('ALL');
 
-  const criticalAlerts = alerts.filter(
-    (a) => a.priority === 'Critical' || a.priority === 'High'
-  );
-  const infoAlerts = alerts.filter(
-    (a) => a.priority === 'Moderate' || a.priority === 'Info'
-  );
+  const getAlertPriority = (a: SmartAlertItem & { severity?: string }) =>
+    (a.priority || a.severity || 'Info').toString();
+
+  const criticalAlerts = alerts.filter((a) => {
+    const p = getAlertPriority(a).toLowerCase();
+    return p === 'critical' || p === 'high';
+  });
+  const infoAlerts = alerts.filter((a) => {
+    const p = getAlertPriority(a).toLowerCase();
+    return p === 'moderate' || p === 'medium' || p === 'info' || p === 'low';
+  });
 
   const filteredAlerts = alerts.filter((a) => {
     if (filterCategory === 'ALL') return true;
@@ -121,7 +126,9 @@ export const SmartAlertCenter: React.FC<SmartAlertCenterProps> = ({
       {filteredAlerts.length > 0 ? (
         <div className="space-y-4">
           {filteredAlerts.map((alert) => {
-            const isCritical = alert.priority === 'Critical' || alert.priority === 'High';
+            const priorityLabel = getAlertPriority(alert);
+            const isCritical =
+              priorityLabel.toLowerCase() === 'critical' || priorityLabel.toLowerCase() === 'high';
 
             return (
               <GlassCard
@@ -137,7 +144,7 @@ export const SmartAlertCenter: React.FC<SmartAlertCenterProps> = ({
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
                       <Badge variant={isCritical ? 'danger' : 'info'}>
-                        {alert.priority.toUpperCase()}
+                        {priorityLabel.toUpperCase()}
                       </Badge>
                       <span className="text-xs font-mono font-bold text-[#536056]">
                         {alert.category}

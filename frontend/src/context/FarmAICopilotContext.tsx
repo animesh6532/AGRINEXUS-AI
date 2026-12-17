@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { api } from '../services/api';
 import { useAuth } from './AuthContext';
 import { usePageContext } from '../hooks/usePageContext';
@@ -342,33 +342,58 @@ export const FarmAICopilotProvider: React.FC<{ children: React.ReactNode }> = ({
     [activeConversationId, userId, pageContext, stopGeneration, fetchConversations]
   );
 
+  const contextValue = useMemo(
+    () => ({
+      isOpen,
+      isMinimized,
+      isHistoryOpen,
+      activeConversationId,
+      conversations,
+      messages,
+      isStreaming,
+      currentToolStatus,
+      error,
+      pageContext,
+      openAssistant,
+      closeAssistant,
+      toggleAssistant,
+      minimizeAssistant,
+      setIsHistoryOpen,
+      sendMessage,
+      stopGeneration,
+      startNewConversation,
+      loadConversation,
+      deleteConversation,
+      updateTitle,
+      fetchConversations,
+    }),
+    [
+      isOpen,
+      isMinimized,
+      isHistoryOpen,
+      activeConversationId,
+      conversations,
+      messages,
+      isStreaming,
+      currentToolStatus,
+      error,
+      pageContext,
+      openAssistant,
+      closeAssistant,
+      toggleAssistant,
+      minimizeAssistant,
+      sendMessage,
+      stopGeneration,
+      startNewConversation,
+      loadConversation,
+      deleteConversation,
+      updateTitle,
+      fetchConversations,
+    ]
+  );
+
   return (
-    <FarmAICopilotContext.Provider
-      value={{
-        isOpen,
-        isMinimized,
-        isHistoryOpen,
-        activeConversationId,
-        conversations,
-        messages,
-        isStreaming,
-        currentToolStatus,
-        error,
-        pageContext,
-        openAssistant,
-        closeAssistant,
-        toggleAssistant,
-        minimizeAssistant,
-        setIsHistoryOpen,
-        sendMessage,
-        stopGeneration,
-        startNewConversation,
-        loadConversation,
-        deleteConversation,
-        updateTitle,
-        fetchConversations,
-      }}
-    >
+    <FarmAICopilotContext.Provider value={contextValue}>
       {children}
     </FarmAICopilotContext.Provider>
   );
