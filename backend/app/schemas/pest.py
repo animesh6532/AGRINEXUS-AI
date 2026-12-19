@@ -15,8 +15,8 @@ class PestProbability(BaseModel):
 class VisualPestPredictResponse(BaseModel):
     success: bool = True
     model: str = "visual_pest_classification"
-    predicted_pest: str = Field(..., description="Predicted pest category from IP102 benchmark")
-    confidence: float = Field(..., description="Classification probability for top class")
+    predicted_pest: str = Field(..., description="IP102 candidate or Inconclusive if the top score is below 50%")
+    confidence: float = Field(..., description="Highest candidate score, including when identification is inconclusive")
     top_k_predictions: List[PestProbability] = Field(default_factory=list)
     image_quality: ImageQualityReport
     disclaimer: str = (

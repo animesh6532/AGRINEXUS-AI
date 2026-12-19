@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Stethoscope, Upload, Image as ImageIcon, AlertTriangle, Layers } from 'lucide-react';
+import { Stethoscope, Upload, Image as ImageIcon, AlertTriangle } from 'lucide-react';
 import { AgriculturalPageHero } from '../components/design/AgriculturalPageHero';
 import { GlassCard } from '../components/ui/GlassCard';
 import { Button } from '../components/ui/Button';
@@ -19,11 +19,16 @@ export const DiseasePage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const handleFileChange = (file: File) => {
+    if (loading) return;
     setSelectedFile(file);
     setPreviewUrl(URL.createObjectURL(file));
     setResult(null);
     setError(null);
   };
+
+  React.useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -36,6 +41,7 @@ export const DiseasePage: React.FC = () => {
     e.preventDefault();
     if (!selectedFile) return;
 
+    setResult(null);
     setLoading(true);
     setError(null);
     try {
@@ -76,7 +82,7 @@ export const DiseasePage: React.FC = () => {
                 className="border-2 border-dashed border-[#E2E7DA] hover:border-[#2F6B3C] rounded-3xl p-6 text-center transition-all bg-[#FAFBF7] cursor-pointer relative group"
               >
                 <input
-                  type="file"
+                  type="file" disabled={loading}
                   accept="image/jpeg,image/png,image/webp"
                   onChange={(e) => e.target.files && e.target.files[0] && handleFileChange(e.target.files[0])}
                   className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-20"
@@ -161,11 +167,11 @@ export const DiseasePage: React.FC = () => {
                     ? 'bg-[#EEF3E8] text-[#2F6B3C] border border-[#E2E7DA]'
                     : 'bg-amber-500/10 text-amber-800 border border-amber-500/20'
                 }`}>
-                  {(result.confidence * 100).toFixed(1)}% Match Probability
+                  {(result.confidence * 100).toFixed(1)}% model score
                 </span>
               </div>
 
-              <ConfidenceBar confidence={result.confidence} label="ResNet18 Diagnostic Confidence" />
+              <ConfidenceBar confidence={result.confidence} label="Top candidate score" />
 
               {/* OpenCV Quality Report */}
               <QualityReport report={result.image_quality} />

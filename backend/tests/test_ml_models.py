@@ -7,7 +7,7 @@ from app.services.model_registry import ModelRegistry
 
 
 def test_model_registry_startup_and_loading():
-    """Verify that ModelRegistry loads all 7 frozen ML artifacts and reports READY."""
+    """Verify that ModelRegistry loads all 8 frozen ML artifacts and reports READY."""
     registry = ModelRegistry()
     registry.load_all_models()
 
@@ -72,3 +72,62 @@ def test_yield_smoke_inference():
     })
     assert "predicted_yield" in res
     assert "prediction_interval" in res
+
+
+def test_visual_pest_inference():
+    from io import BytesIO
+    from PIL import Image
+
+    image = BytesIO()
+    Image.effect_noise((256, 256), 65).convert("RGB").save(image, format="PNG")
+    result = ModelRegistry().predict_pest_visual(image.getvalue())
+    assert result["confidence"] == result["top_k_predictions"][0]["probability"]
+    assert 0 <= result["confidence"] <= 1
+
+
+def test_yield_uses_fitted_categories_and_derived_rates(monkeypatch):
+    from app.services.model_registry import _encoded_inputs
+
+    registry = ModelRegistry()
+    processor = registry.yield_artifact["preprocessor"]
+    inputs = dict(Crop="Cotton", State=" punjab ", Season="Kharif", Area=2,
+                  Annual_Rainfall=1200, Fertilizer=50, Pesticide=4,
+                  Fertilizer_Per_Area=999, Pesticide_Per_Area=999)
+    transform = processor.transform
+    observed = {}
+
+    def capture(frame):
+        observed.update(frame.iloc[0].to_dict())
+        return transform(frame)
+
+    monkeypatch.setattr(processor, "transform", capture)
+    registry.predict_yield(inputs)
+    assert observed["Crop"] == "Cotton(lint)"
+    assert observed["State"] == "Punjab"
+    assert observed["Season"] == "Kharif     "
+    assert observed["Fertilizer_Per_Area"] == 25
+    assert observed["Pesticide_Per_Area"] == 2
+    with pytest.raises(ValueError, match="Unsupported Season"):
+        _encoded_inputs(processor, dict(observed, Season="Unknown"))
+
+
+def test_pest_categories():
+    registry = ModelRegistry()
+    inputs = dict(Temperature=28, Humidity=75, Rainfall=120,
+                  Crop_Type="Rice", Soil_Type="Loam", Region="South")
+    assert registry.predict_pest_risk(inputs) == registry.predict_pest_risk(dict(inputs, Soil_Type="Loamy"))
+    with pytest.raises(ValueError, match="Unsupported Region"):
+        registry.predict_pest_risk(dict(inputs, Region="Punjab"))
+
+
+def test_pest_candidate_decision():
+    import numpy as np
+    rank = ModelRegistry._rank_pest_candidates
+    names = ["1  aphids", "2  beetle", "3  moth"]
+    weak = rank(np.array([.35, .4, .25]), names, {})
+    assert weak["predicted_pest"] == "Inconclusive"
+    assert weak["warnings"]
+    assert weak["top_k_predictions"][0] == {"pest_class": "beetle", "probability": .4}
+    strong = rank(np.array([.15, .8, .05]), names, {})
+    assert strong["predicted_pest"] == "beetle"
+    assert not strong["warnings"]

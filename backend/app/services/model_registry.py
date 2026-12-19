@@ -5,6 +5,7 @@ and exposes unified, read-only inference services.
 """
 
 import os
+import re
 import pickle
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
@@ -42,6 +43,23 @@ class ModelStatusInfo:
         self.status = "UNAVAILABLE"
         self.artifact_path = ""
         self.last_error: Optional[str] = None
+
+
+def _encoded_inputs(preprocessor, inputs, aliases=None):
+    """Recover exact fitted category strings, including training-time padding."""
+    result = dict(inputs)
+    for _, transformer, columns in preprocessor.transformers_:
+        encoder = transformer.steps[-1][1] if hasattr(transformer, "steps") else transformer
+        for column, categories in zip(columns, getattr(encoder, "categories_", ())):
+            if column == "Link":
+                continue
+            key = " ".join(str(result[column]).split()).casefold()
+            key = (aliases or {}).get((column, key), key)
+            matches = [v for v in categories if " ".join(str(v).split()).casefold() == key]
+            if not matches:
+                raise ValueError(f"Unsupported {column} for this model. Choose a value from its training categories.")
+            result[column] = next((v for v in matches if v == str(v).strip()), matches[0])
+    return result
 
 
 class ModelRegistry:
@@ -330,8 +348,9 @@ class ModelRegistry:
         classes = self.fertilizer_artifact["classes"]
 
         full_input = dict(input_dict)
-        if "Link" not in full_input or not full_input["Link"]:
-            full_input["Link"] = "https://example.com"
+        # A media link is not a farm measurement. Never let it select a formulation.
+        full_input["Link"] = ""
+        full_input = _encoded_inputs(pipe.steps[0][1], full_input)
 
         df = pd.DataFrame([full_input])[feats]
 
@@ -522,22 +541,27 @@ class ModelRegistry:
             logits = self.pest_visual_model(tensor)
             probs = torch.softmax(logits, dim=1).squeeze().numpy()
 
-        class_names = self.pest_artifact["class_names"]
-        top_idx = int(np.argmax(probs))
-        pred_label = str(class_names[top_idx])
-        top_conf = float(probs[top_idx])
+        return self._rank_pest_candidates(probs, self.pest_artifact["class_names"], quality_report)
 
-        top_k_indices = np.argsort(probs)[::-1][:3]
+    @staticmethod
+    def _rank_pest_candidates(probs, class_names, quality_report):
+        # Presentation rule only. A majority score does not establish species identity.
+        top_indices = np.argsort(-probs, kind="stable")[:5]
         top_k = [
-            {"pest_class": str(class_names[i]), "probability": round(float(probs[i]), 4)}
-            for i in top_k_indices
+            {"pest_class": re.sub(r"^\d+\s+", "", str(class_names[i])).strip(),
+             "probability": round(float(probs[i]), 4)}
+            for i in top_indices
         ]
-
+        uncertain = float(probs[top_indices[0]]) < 0.5
+        warnings = []
+        if uncertain:
+            warnings.append("No candidate reached a 50% model score. The insect may be outside the supported classes.")
         return {
-            "predicted_pest": pred_label,
-            "confidence": round(top_conf, 4),
+            "predicted_pest": "Inconclusive" if uncertain else top_k[0]["pest_class"],
+            "confidence": top_k[0]["probability"],
             "top_k_predictions": top_k,
-            "image_quality": quality_report
+            "image_quality": quality_report,
+            "warnings": warnings,
         }
 
     def predict_pest_risk(self, input_dict: Dict[str, Any]) -> Dict[str, Any]:
@@ -545,7 +569,10 @@ class ModelRegistry:
             raise RuntimeError("Environmental Pest Risk model is UNAVAILABLE.")
 
         env_pipe = self.pest_artifact["env_model_pipeline"]
-        df = pd.DataFrame([input_dict])
+        inputs = _encoded_inputs(env_pipe.steps[0][1], input_dict, {
+            ("Soil_Type", "clay"): "clayey", ("Soil_Type", "loam"): "loamy",
+        })
+        df = pd.DataFrame([inputs])
 
         pred_val = env_pipe.predict(df)[0]
         pred_label = str(pred_val)
@@ -617,7 +644,7 @@ class ModelRegistry:
         feats = self.soil_artifact["feature_cols"]
         margin = float(self.soil_artifact.get("q95_residual_margin", 38.71889))
 
-        df = pd.DataFrame([input_dict])[feats]
+        df = pd.DataFrame([_encoded_inputs(preprocessor, input_dict)])[feats]
         proc = preprocessor.transform(df)
 
         pred_soc = float(model.predict(proc)[0])
@@ -678,7 +705,12 @@ class ModelRegistry:
         feats = self.yield_artifact["feature_cols"]
         margin = float(self.yield_artifact.get("q95_residual_margin", 7.97502))
 
-        df = pd.DataFrame([input_dict])[feats]
+        inputs = _encoded_inputs(preprocessor, input_dict, {("Crop", "cotton"): "cotton(lint)"})
+        if inputs["Area"] <= 0:
+            raise ValueError("Area must be positive.")
+        for product in ("Fertilizer", "Pesticide"):
+            inputs[product + "_Per_Area"] = inputs[product] / inputs["Area"]
+        df = pd.DataFrame([inputs])[feats]
         proc = preprocessor.transform(df)
 
         pred_yield = float(model.predict(proc)[0])

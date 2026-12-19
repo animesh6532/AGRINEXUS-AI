@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Bug, Upload, Image as ImageIcon, AlertTriangle, CloudRain, MapPin } from 'lucide-react';
 import { AgriculturalPageHero } from '../components/design/AgriculturalPageHero';
 import { GlassCard } from '../components/ui/GlassCard';
@@ -29,24 +29,30 @@ export const PestPage: React.FC = () => {
     Humidity: 75.0,
     Rainfall: 120.0,
     Crop_Type: 'Rice',
-    Soil_Type: 'Clay',
-    Region: 'South',
+    Soil_Type: 'Clayey',
+    Region: '',
   });
-
-  // Pre-populate region from location context state when available
-  useEffect(() => {
-    if (location?.state) {
-      setEnvForm((prev) => ({ ...prev, Region: location.state || prev.Region }));
-    }
-  }, [location?.state]);
 
   const [envLoading, setEnvLoading] = useState<boolean>(false);
   const [envResult, setEnvResult] = useState<PestRiskResponse | null>(null);
   const [envError, setEnvError] = useState<string | null>(null);
 
+  const chooseImage = (file: File) => {
+    if (visualLoading) return;
+    setVisualResult(null);
+    setVisualError(null);
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+  };
+
+  React.useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
+
   const handleVisualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedFile) return;
+    setVisualResult(null);
     setVisualLoading(true);
     setVisualError(null);
     try {
@@ -61,6 +67,7 @@ export const PestPage: React.FC = () => {
 
   const handleEnvSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setEnvResult(null);
     setEnvLoading(true);
     setEnvError(null);
     try {
@@ -132,19 +139,17 @@ export const PestPage: React.FC = () => {
                     onDrop={(e) => {
                       e.preventDefault();
                       if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-                        setSelectedFile(e.dataTransfer.files[0]);
-                        setPreviewUrl(URL.createObjectURL(e.dataTransfer.files[0]));
+                        chooseImage(e.dataTransfer.files[0]);
                       }
                     }}
                     className="border-2 border-dashed border-[#E2E7DA] hover:border-[#2F6B3C] rounded-3xl p-6 text-center bg-[#FAFBF7] cursor-pointer relative group"
                   >
                     <input
-                      type="file"
+                      type="file" disabled={visualLoading}
                       accept="image/jpeg,image/png,image/webp"
                       onChange={(e) => {
                         if (e.target.files && e.target.files[0]) {
-                          setSelectedFile(e.target.files[0]);
-                          setPreviewUrl(URL.createObjectURL(e.target.files[0]));
+                          chooseImage(e.target.files[0]);
                         }
                       }}
                       className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-20"
@@ -199,25 +204,31 @@ export const PestPage: React.FC = () => {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#E2E7DA] pb-6">
                     <div>
                       <span className="text-xs font-bold uppercase tracking-widest text-[#536056] block">
-                        CLASSIFIED INSECT SPECIES
+                        INSECT IDENTIFICATION
                       </span>
                       <h2 className="text-3xl font-black font-editorial text-[#0B1C10] capitalize mt-1">
                         {visualResult.predicted_pest}
                       </h2>
                     </div>
                     <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#EEF3E8] text-[#2F6B3C] border border-[#E2E7DA]">
-                      {(visualResult.confidence * 100).toFixed(1)}% Match Probability
+                      {(visualResult.confidence * 100).toFixed(1)}% top candidate score
                     </span>
                   </div>
 
-                  <ConfidenceBar confidence={visualResult.confidence} label="MobileNetV3 Species Classification" />
+                  <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
+                    {visualResult.warnings?.map(warning => <span key={warning} className="mb-2 block font-semibold">{warning}</span>)}
+                    The model can only compare 102 classes. The training notebook reports
+                    29.51% first-choice accuracy on test images. Confirm the species
+                    before making treatment decisions.
+                  </p>
+                  <ConfidenceBar confidence={visualResult.confidence} label="Top candidate score" />
 
                   <QualityReport report={visualResult.image_quality} />
 
                   {visualResult.top_k_predictions && (
                     <div className="space-y-3 pt-2">
                       <span className="text-xs font-bold uppercase tracking-widest text-[#536056] block">
-                        Top Candidate Species Breakdown
+                        Closest model matches
                       </span>
                       <div className="space-y-2">
                         {visualResult.top_k_predictions.map((p, idx) => (
@@ -284,7 +295,8 @@ export const PestPage: React.FC = () => {
                 )}
               </div>
 
-              <form onSubmit={handleEnvSubmit} className="space-y-4">
+              <form onSubmit={handleEnvSubmit} onChange={() => setEnvResult(null)}>
+              <fieldset disabled={envLoading} className="space-y-4">
                 <Input
                   label="Temperature"
                   type="number"
@@ -318,6 +330,7 @@ export const PestPage: React.FC = () => {
                   value={envForm.Crop_Type}
                   onChange={(e) => setEnvForm({ ...envForm, Crop_Type: e.target.value })}
                   options={[
+                    { value: 'Sugarcane', label: 'Sugarcane' },
                     { value: 'Rice', label: 'Rice' },
                     { value: 'Wheat', label: 'Wheat' },
                     { value: 'Maize', label: 'Maize' },
@@ -330,15 +343,17 @@ export const PestPage: React.FC = () => {
                   value={envForm.Soil_Type}
                   onChange={(e) => setEnvForm({ ...envForm, Soil_Type: e.target.value })}
                   options={[
-                    { value: 'Clay', label: 'Clay' },
+                    { value: 'Clayey', label: 'Clayey' },
                     { value: 'Sandy', label: 'Sandy' },
-                    { value: 'Loam', label: 'Loam' },
+                    { value: 'Loamy', label: 'Loamy' },
+                    { value: 'Red', label: 'Red' },
                     { value: 'Black', label: 'Black' },
                   ]}
                 />
 
-                <Input
-                  label="Region (Location-aware)"
+                <Select
+                  label="Growing region"
+                  options={['', 'Central', 'East', 'North', 'South', 'West'].map(value => ({value, label: value || 'Choose region'}))}
                   value={envForm.Region}
                   onChange={(e) => setEnvForm({ ...envForm, Region: e.target.value })}
                   required
@@ -353,7 +368,8 @@ export const PestPage: React.FC = () => {
                 >
                   Assess Outbreak Risk
                 </Button>
-              </form>
+              </fieldset>
+            </form>
             </GlassCard>
           </div>
 

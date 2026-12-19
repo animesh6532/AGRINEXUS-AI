@@ -31,6 +31,7 @@ export const SoilPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setResult(null);
     setLoading(true);
     setError(null);
     try {
@@ -69,7 +70,8 @@ export const SoilPage: React.FC = () => {
               </h3>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} onChange={() => setResult(null)}>
+              <fieldset disabled={loading} className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <Input
                   label="pH (CaCl2)"
@@ -118,7 +120,7 @@ export const SoilPage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <Input
-                  label="CaCO3"
+                  label="CaCO3 (g/kg)"
                   type="number"
                   step="0.1"
                   value={formData.CaCO3}
@@ -126,7 +128,7 @@ export const SoilPage: React.FC = () => {
                   required
                 />
                 <Input
-                  label="Phosphorus (P)"
+                  label="Phosphorus (mg/kg)"
                   type="number"
                   step="0.1"
                   value={formData.P}
@@ -137,7 +139,7 @@ export const SoilPage: React.FC = () => {
 
               <div className="grid grid-cols-3 gap-3">
                 <Input
-                  label="Nitrogen (N)"
+                  label="Nitrogen (g/kg)"
                   type="number"
                   step="0.1"
                   value={formData.N}
@@ -145,7 +147,7 @@ export const SoilPage: React.FC = () => {
                   required
                 />
                 <Input
-                  label="Potassium (K)"
+                  label="Potassium (mg/kg)"
                   type="number"
                   step="0.1"
                   value={formData.K}
@@ -153,7 +155,7 @@ export const SoilPage: React.FC = () => {
                   required
                 />
                 <Input
-                  label="EC"
+                  label="EC (mS/m)"
                   type="number"
                   step="0.1"
                   value={formData.EC}
@@ -187,6 +189,7 @@ export const SoilPage: React.FC = () => {
               >
                 Estimate Soil Organic Carbon
               </Button>
+            </fieldset>
             </form>
           </GlassCard>
         </div>

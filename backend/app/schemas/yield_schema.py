@@ -8,6 +8,7 @@ from .soil import PredictionInterval
 
 
 class YieldPredictRequest(BaseModel):
+    model_config = {"allow_inf_nan": False}
     Crop: str = Field(..., description="Crop name (e.g. Rice, Wheat, Maize)", example="Rice")
     Season: str = Field(..., description="Cropping Season (e.g. Kharif, Rabi, Whole Year)", example="Kharif")
     State: str = Field(..., description="Indian State Name (e.g. Punjab, Uttar Pradesh)", example="Punjab")
@@ -15,8 +16,8 @@ class YieldPredictRequest(BaseModel):
     Annual_Rainfall: float = Field(..., ge=0.0, le=10000.0, description="Annual Rainfall in mm", example=1200.0)
     Fertilizer: float = Field(..., ge=0.0, description="Total Fertilizer applied in kg", example=15000.0)
     Pesticide: float = Field(..., ge=0.0, description="Total Pesticide applied in kg", example=500.0)
-    Fertilizer_Per_Area: float = Field(..., ge=0.0, description="Fertilizer application density (kg/ha)", example=150.0)
-    Pesticide_Per_Area: float = Field(..., ge=0.0, description="Pesticide application density (kg/ha)", example=5.0)
+    Fertilizer_Per_Area: Optional[float] = Field(None, ge=0.0, description="Derived from totals and area. Legacy input ignored. Fertilizer application density (kg/ha)", example=150.0)
+    Pesticide_Per_Area: Optional[float] = Field(None, ge=0.0, description="Derived from totals and area. Legacy input ignored. Pesticide application density (kg/ha)", example=5.0)
 
 
 class YieldPredictResponse(BaseModel):

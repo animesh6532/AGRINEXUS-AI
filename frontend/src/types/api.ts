@@ -847,8 +847,8 @@ export interface WaterBudgetInfo {
 }
 
 export interface MLForecastSignal {
-  ml_predicted_swc_3h: number;
-  persistence_swc_3h: number;
+  ml_predicted_swc_3h: number | null;
+  persistence_swc_3h: number | null;
   target_unit: string;
   horizon_hours: number;
   baseline_note: string;

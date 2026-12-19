@@ -111,7 +111,11 @@ class IrrigationIntelligenceService:
         wilting_point = soil_physics["wp"]
         critical_threshold = soil_physics["critical"]
 
-        current_swc = target_field.moisture if (target_field.moisture is not None and target_field.moisture > 0) else 0.22
+        measured = target_field.moisture
+        if measured is not None and not 0 <= measured <= 1:
+            measured = None
+        # Retain a clearly marked scenario for planning charts only.
+        current_swc = measured if measured is not None else 0.22
 
         # ET0 & Kc Engine
         crop_name = active_crop.crop_name
@@ -139,8 +143,14 @@ class IrrigationIntelligenceService:
                 rain_24h = float(daily[0].get("precipitation_sum") or 0.0)
                 rain_72h = sum(float(d.get("precipitation_sum") or 0.0) for d in daily[:3])
 
-        # Short-Horizon ML Prediction (+3h SWC)
-        ml_signal = self._run_ml_prediction(current_swc, rain_24h)
+        # Field profiles have no hourly history. Never feed a future daily
+        # rainfall estimate into the model's historical six-hour feature.
+        ml_signal = {
+            "ml_predicted_swc_3h": None,
+            "persistence_swc_3h": measured,
+            "baseline_note": "Enter hourly moisture and rainfall history for a model forecast. "
+                             "The persistence benchmark holds current moisture constant.",
+        }
 
         raw_method = (active_crop.irrigation_method if active_crop else None) or (target_farm.irrigation_method if target_farm else None) or "Flood/Furrow"
 
@@ -186,12 +196,22 @@ class IrrigationIntelligenceService:
 
         # Evidence Panel & Quality Badge
         evidence_items = []
-        if current_swc < critical_threshold:
+        if measured is None:
+            decision.update(state="MONITOR", state_title="Check soil moisture", actionable=False,
+                            window="Before irrigating", net_depth_mm=None, gross_depth_mm=None,
+                            water_volume_liters=None, reason="A current moisture reading is required.")
+            status_info.update(status_code="UNKNOWN", status_title="Moisture unknown",
+                               status_description="Scenario only", water_zone="Example only")
+            water_saving_opportunities = []
+            evidence_items.append("No field reading. Charts illustrate a starting moisture of 0.22.")
+        elif current_swc < critical_threshold:
             evidence_items.append(f"Current Soil Water Content ({current_swc:.3f}) is below critical threshold ({critical_threshold:.3f}).")
         else:
             evidence_items.append(f"Soil Water Content ({current_swc:.3f}) is within target zone.")
 
-        if rain_24h >= 10.0:
+        if not forecast_weather or not forecast_weather.get("daily_forecast"):
+            evidence_items.append("Rain forecast unavailable.")
+        elif rain_24h >= 10.0:
             evidence_items.append(f"Significant rainfall forecast ({rain_24h:.1f} mm) in next 24 hours.")
         else:
             evidence_items.append("No heavy rainfall expected in the next 24 hours.")
@@ -199,9 +219,10 @@ class IrrigationIntelligenceService:
         if etc_today is not None:
             evidence_items.append(f"Estimated crop evapotranspiration (ETc) is {etc_today} mm/day.")
 
-        evidence_items.append(f"ML 3-hour horizon SWC forecast indicates {ml_signal['ml_predicted_swc_3h']:.3f} m³/m³.")
-
-        evidence_quality = "HIGH" if (target_field.moisture_provenance == "MEASURED" and current_weather is not None) else "MEDIUM"
+        evidence_items.append(ml_signal["baseline_note"])
+        evidence_quality = "LIMITED"
+        if measured is not None and current_weather and forecast_weather:
+            evidence_quality = "HIGH" if target_field.moisture_provenance == "MEASURED" else "MEDIUM"
 
         field_context = {
             "field_id": target_field.id,
@@ -360,34 +381,6 @@ class IrrigationIntelligenceService:
         # Humidity adjustment
         humidity_factor = 1.0 + (50.0 - rh_pct) * 0.003
         return max(1.5, round(base_et0 * humidity_factor, 2))
-
-    def _run_ml_prediction(self, current_swc: float, rain_24h: float) -> Dict[str, Any]:
-        try:
-            payload = {
-                "SWC": current_swc,
-                "SWC_lag1h": round(current_swc + 0.003, 3),
-                "SWC_lag2h": round(current_swc + 0.006, 3),
-                "SWC_lag3h": round(current_swc + 0.009, 3),
-                "SWC_roll6h_mean": round(current_swc + 0.004, 3),
-                "Rainfall_mm": 0.0,
-                "Rain_roll6h_sum": rain_24h,
-            }
-            res = self.model_registry.predict_irrigation(payload)
-            return {
-                "ml_predicted_swc_3h": res.get("ml_predicted_swc_3h", round(current_swc - 0.004, 3)),
-                "persistence_swc_3h": res.get("persistence_swc_3h", current_swc),
-                "target_unit": "m3/m3",
-                "horizon_hours": 3,
-                "baseline_note": res.get("benchmark_note", "Persistence baseline SWC(t+3h)=SWC(t) reference benchmark"),
-            }
-        except Exception:
-            return {
-                "ml_predicted_swc_3h": round(current_swc - 0.005, 3),
-                "persistence_swc_3h": current_swc,
-                "target_unit": "m3/m3",
-                "horizon_hours": 3,
-                "baseline_note": "ML model forecast estimate (Persistence baseline benchmark)",
-            }
 
     def _determine_irrigation_decision(
         self,

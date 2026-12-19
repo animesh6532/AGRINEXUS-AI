@@ -74,7 +74,10 @@ def test_irrigation_requires_real_farm_and_planting():
     assert "water_balance_trajectory" in data
     assert "seven_day_plan" in data
     assert "water_budget" in data
-    assert "ml_forecast" in data
+    assert data["ml_forecast"]["ml_predicted_swc_3h"] is None
+    assert data["ml_forecast"]["persistence_swc_3h"] is None
+    assert data["decision"]["actionable"] is False
+    assert data["decision"]["water_volume_liters"] is None
     assert "what_if_scenarios" in data
 
     assert data["field_context"]["crop_name"] in ("Rice", "Paddy", "Maize", "Potato", "Tomato", "Wheat")

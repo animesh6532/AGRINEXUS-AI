@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     HOST: str = "0.0.0.0"
     PORT: int = 8000
     DEBUG: bool = False
+    SQL_ECHO: bool = False
     CORS_ORIGINS: Any = ["*"]
 
     # Model Artifact Directories (Checks models/ first, falls back to Notebook/models/)

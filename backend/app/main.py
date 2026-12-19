@@ -3,6 +3,7 @@ Main FastAPI application for AgriNexus-AI Master Backend.
 Integrates Market Intelligence, Weather, Crop Calendar, and Frozen ML Model Services with Live OpenCV Computer Vision.
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -50,9 +51,15 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("Pexels image provider: not configured")
 
-    yield
-
-    logger.info("Shutting down AgriNexus-AI Master Backend")
+    try:
+        yield
+    except asyncio.CancelledError:
+        # A reloader interrupt can cancel the idle lifespan receive before
+        # Uvicorn sends lifespan.shutdown. Startup and request errors propagate.
+        logger.info("Server lifespan interrupted during shutdown")
+    finally:
+        logger.info("Shutting down AgriNexus-AI Master Backend")
+        connection.engine.dispose()
 
 
 # Create FastAPI application

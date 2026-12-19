@@ -75,15 +75,6 @@ export const IrrigationPage: React.FC = () => {
 
   // Manual Telemetry Override Drawer State
   const [showManualDrawer, setShowManualDrawer] = useState<boolean>(false);
-  const [manualMlData, setManualMlData] = useState({
-    SWC: 0.22,
-    SWC_lag1h: 0.225,
-    SWC_lag2h: 0.23,
-    SWC_lag3h: 0.235,
-    SWC_roll6h_mean: 0.23,
-    Rainfall_mm: 0.0,
-    Rain_roll6h_sum: 0.0,
-  });
   const [manualMlResult, setManualMlResult] = useState<IrrigationPredictionResponse | null>(null);
   const [loadingManualMl, setLoadingManualMl] = useState<boolean>(false);
 
@@ -187,8 +178,19 @@ export const IrrigationPage: React.FC = () => {
   };
 
   // Handle Manual ML Prediction Submit
-  const handleManualMlSubmit = async (e: React.FormEvent) => {
+  const handleManualMlSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setManualMlResult(null);
+    const inputs = new FormData(e.currentTarget);
+    const manualMlData = {
+      SWC: Number(inputs.get('SWC')),
+      SWC_lag1h: Number(inputs.get('SWC_lag1h')),
+      SWC_lag2h: Number(inputs.get('SWC_lag2h')),
+      SWC_lag3h: Number(inputs.get('SWC_lag3h')),
+      SWC_roll6h_mean: Number(inputs.get('SWC_roll6h_mean')),
+      Rainfall_mm: Number(inputs.get('Rainfall_mm')),
+      Rain_roll6h_sum: Number(inputs.get('Rain_roll6h_sum')),
+    };
     setLoadingManualMl(true);
     try {
       const res = await api.predictIrrigation(manualMlData);
@@ -316,7 +318,7 @@ export const IrrigationPage: React.FC = () => {
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setShowManualDrawer(!showManualDrawer)}
+              onClick={() => {setManualMlResult(null); setShowManualDrawer(!showManualDrawer);}}
               icon={<Sliders className="w-3.5 h-3.5 text-[#536056]" />}
               className="text-xs text-[#536056]"
             >
@@ -351,7 +353,12 @@ export const IrrigationPage: React.FC = () => {
       {!loading && intel && (
         <div className="space-y-8">
           {/* ============================================================ */}
-          {/* 1. EXECUTIVE IRRIGATION DECISION HERO BANNER */}
+          {intel.ml_forecast.persistence_swc_3h == null && (
+            <p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">
+              No valid moisture reading. The charts use 0.22 as an example starting value.
+              Check field conditions before scheduling irrigation.
+            </p>
+          )}
           {/* ============================================================ */}
           <GlassCard
             variant="solid"
@@ -961,7 +968,7 @@ export const IrrigationPage: React.FC = () => {
                   SUPPORTING SIGNAL LAYER
                 </span>
                 <h3 className="text-lg font-black font-editorial text-[#0B1C10]">
-                  Frozen 3-Hour ML Soil Water Forecast
+                  Three-hour soil moisture outlook
                 </h3>
               </div>
               <span className="text-xs text-[#536056] bg-[#FAFBF7] px-3 py-1 rounded-xl border border-[#E2E7DA]">
@@ -975,8 +982,7 @@ export const IrrigationPage: React.FC = () => {
                   ML Model Forecast (t+3h)
                 </span>
                 <div className="text-3xl font-black font-editorial text-[#0B1C10]">
-                  {intel.ml_forecast.ml_predicted_swc_3h}{' '}
-                  <span className="text-xs font-sans font-medium text-[#536056]">m³/m³</span>
+                  {intel.ml_forecast.ml_predicted_swc_3h == null ? "Unavailable" : intel.ml_forecast.ml_predicted_swc_3h + " m3/m3"}
                 </div>
               </div>
 
@@ -985,8 +991,7 @@ export const IrrigationPage: React.FC = () => {
                   Persistence Benchmark (t+3h)
                 </span>
                 <div className="text-3xl font-black font-editorial text-[#0B1C10]">
-                  {intel.ml_forecast.persistence_swc_3h}{' '}
-                  <span className="text-xs font-sans font-medium text-[#536056]">m³/m³</span>
+                  {intel.ml_forecast.persistence_swc_3h == null ? "Unavailable" : intel.ml_forecast.persistence_swc_3h + " m3/m3"}
                 </div>
               </div>
             </div>
@@ -1147,45 +1152,26 @@ export const IrrigationPage: React.FC = () => {
                 Advanced / Manual Soil Moisture Telemetry Input
               </h3>
             </div>
-            <button onClick={() => setShowManualDrawer(false)} className="text-xs text-[#536056] underline">
+            <button onClick={() => {setManualMlResult(null); setShowManualDrawer(false);}} className="text-xs text-[#536056] underline">
               Close Drawer
             </button>
           </div>
 
-          <form onSubmit={handleManualMlSubmit} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <Input
-                label="Current SWC"
-                type="number"
-                step="0.001"
-                value={manualMlData.SWC}
-                onChange={(e) => setManualMlData({ ...manualMlData, SWC: parseFloat(e.target.value) || 0 })}
-              />
-              <Input
-                label="Lag 1h"
-                type="number"
-                step="0.001"
-                value={manualMlData.SWC_lag1h}
-                onChange={(e) => setManualMlData({ ...manualMlData, SWC_lag1h: parseFloat(e.target.value) || 0 })}
-              />
-              <Input
-                label="Lag 2h"
-                type="number"
-                step="0.001"
-                value={manualMlData.SWC_lag2h}
-                onChange={(e) => setManualMlData({ ...manualMlData, SWC_lag2h: parseFloat(e.target.value) || 0 })}
-              />
-              <Input
-                label="Lag 3h"
-                type="number"
-                step="0.001"
-                value={manualMlData.SWC_lag3h}
-                onChange={(e) => setManualMlData({ ...manualMlData, SWC_lag3h: parseFloat(e.target.value) || 0 })}
-              />
-            </div>
-
+          <form onSubmit={handleManualMlSubmit} onChange={() => setManualMlResult(null)} className="space-y-4">
+            <p className="text-sm">Enter moisture as a fraction from 0 to 1 and measured rainfall in millimetres.</p>
+            <fieldset disabled={loadingManualMl} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {[
+                ['SWC', 'Moisture now'], ['SWC_lag1h', '1 hour ago'],
+                ['SWC_lag2h', '2 hours ago'], ['SWC_lag3h', '3 hours ago'],
+                ['SWC_roll6h_mean', '6-hour mean moisture'],
+                ['Rainfall_mm', 'Rain this hour (mm)'], ['Rain_roll6h_sum', '6-hour rain total (mm)'],
+              ].map(([name, label]) => (
+                <Input key={name} name={name} label={label} type="number" step="any" min={0}
+                  max={name === 'Rainfall_mm' ? 500 : name === 'Rain_roll6h_sum' ? 1000 : 1} required />
+              ))}
+            </fieldset>
             <Button type="submit" variant="outline" size="sm" isLoading={loadingManualMl}>
-              Test Manual ML Inference
+              Calculate forecast
             </Button>
           </form>
 
@@ -1198,6 +1184,7 @@ export const IrrigationPage: React.FC = () => {
                 <strong>Persistence Benchmark:</strong> {manualMlResult.persistence_swc_3h} m³/m³
               </p>
               <p>
+                <p>Holding the last reading constant performed better on the original test set.</p>
                 <strong>Agronomic Status:</strong> {manualMlResult.agronomic_status.status_message}
               </p>
             </div>

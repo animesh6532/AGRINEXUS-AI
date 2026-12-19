@@ -157,6 +157,10 @@ def test_soil_analysis_endpoint(client):
     data = response.json()
     assert "predicted_soc" in data
     assert data["unit"] == "g/kg"
+    invalid = client.post("/api/v1/soil/analyze", json={**payload, "Sand": 85})
+    assert invalid.status_code == 422
+    unsupported = client.post("/api/v1/soil/analyze", json={**payload, "NUTS_0": "XX"})
+    assert unsupported.status_code == 400
 
 
 def test_yield_prediction_endpoint(client):
@@ -218,3 +222,34 @@ def test_signed_analysis_only_visible_to_its_owner(client):
     url = "/api/v1/farmer/history"
     assert client.get(url, headers=b).json() == []
     assert client.get(url, headers=a).json()[0]["description"] == prediction.json()["prediction"]
+
+
+def test_generated_visual_samples(client):
+    import base64
+    from pathlib import Path
+    from app.services.model_registry import ModelRegistry
+
+    assets = Path(__file__).resolve().parents[2] / "assets"
+
+    def upload(path, name):
+        image = (assets / name).read_bytes()
+        response = client.post("/api/v1/" + path, files={"file": ("sample.png", image, "image/png")})
+        assert response.status_code == 200
+        data = response.json()
+        assert data["image_quality"]["is_valid"]
+        return data
+
+    leaf = upload("disease/predict?include_gradcam=true", "tomato-leaf-synthetic-test.png")
+    assert leaf["predicted_disease"] == "Tomato___Early_blight"
+    assert leaf["gradcam_available"]
+    heatmap = base64.b64decode(leaf["gradcam_heatmap"].split(",", 1)[1])
+    with Image.open(io.BytesIO(heatmap)) as overlay:
+        assert overlay.size == tuple(leaf["image_quality"]["resolution"])
+        overlay.verify()
+
+    insect = upload("pest/predict", "colorado-potato-beetle-synthetic-test.png")
+    labels = str(ModelRegistry().pest_artifact["class_names"]).lower()
+    assert "colorado potato beetle" not in labels and "decemlineata" not in labels
+    assert insect["predicted_pest"] == "Inconclusive"
+    assert insect["warnings"] and len(insect["top_k_predictions"]) == 5
+    assert insect["confidence"] == insect["top_k_predictions"][0]["probability"]

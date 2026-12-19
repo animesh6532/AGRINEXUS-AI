@@ -174,8 +174,8 @@ class WaterBudgetInfo(BaseModel):
 
 
 class MLForecastSignal(BaseModel):
-    ml_predicted_swc_3h: float
-    persistence_swc_3h: float
+    ml_predicted_swc_3h: Optional[float] = None
+    persistence_swc_3h: Optional[float] = None
     target_unit: str = "m3/m3"
     horizon_hours: int = 3
     baseline_note: str

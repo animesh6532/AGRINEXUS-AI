@@ -15,7 +15,8 @@ engine = create_engine(
     settings.DATABASE_URL,
     connect_args={"check_same_thread": False} if "sqlite" in settings.DATABASE_URL else {},
     poolclass=StaticPool if settings.DATABASE_URL in ("sqlite://", "sqlite:///:memory:") else None,
-    echo=settings.DEBUG,
+    echo=settings.SQL_ECHO,
+    hide_parameters=True,
 )
 
 # Create SessionLocal class
@@ -113,7 +114,3 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
-
-
-# Ensure tables exist on import
-create_tables()

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { TrendingUp, AlertTriangle, Layers, MapPin } from 'lucide-react';
+import React, { useState } from 'react';
+import { TrendingUp, AlertTriangle, Layers } from 'lucide-react';
 import { AgriculturalPageHero } from '../components/design/AgriculturalPageHero';
 import { GlassCard } from '../components/ui/GlassCard';
 import { Input } from '../components/ui/Input';
@@ -13,25 +13,21 @@ import { YieldPredictionResponse } from '../types/api';
 
 export const YieldPage: React.FC = () => {
   const { location } = useLocationContext();
+  const state = location?.state || '';
+  return <YieldForm key={state} state={state} />;
+};
+
+function YieldForm({state}: {state: string}) {
 
   const [formData, setFormData] = useState({
     Crop: 'Rice',
     Season: 'Kharif',
-    State: 'West Bengal',
+    State: state,
     Area: 100.0,
     Annual_Rainfall: 1200.0,
     Fertilizer: 15000.0,
     Pesticide: 500.0,
-    Fertilizer_Per_Area: 150.0,
-    Pesticide_Per_Area: 5.0,
   });
-
-  // Pre-populate State from location context
-  useEffect(() => {
-    if (location?.state) {
-      setFormData((prev) => ({ ...prev, State: location.state || prev.State }));
-    }
-  }, [location?.state]);
 
   const [loading, setLoading] = useState<boolean>(false);
   const [result, setResult] = useState<YieldPredictionResponse | null>(null);
@@ -39,10 +35,15 @@ export const YieldPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setResult(null);
     setLoading(true);
     setError(null);
     try {
-      const res = await api.predictYield(formData);
+      const res = await api.predictYield({
+        ...formData,
+        Fertilizer_Per_Area: formData.Fertilizer / formData.Area,
+        Pesticide_Per_Area: formData.Pesticide / formData.Area,
+      });
       setResult(res);
     } catch (err: any) {
       setError(err.message || 'Failed to generate crop yield prediction.');
@@ -77,7 +78,8 @@ export const YieldPage: React.FC = () => {
               </h3>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} onChange={() => setResult(null)}>
+              <fieldset disabled={loading} className="space-y-4">
               <Select
                 label="Crop"
                 value={formData.Crop}
@@ -113,21 +115,14 @@ export const YieldPage: React.FC = () => {
                 <Input
                   label="Area (Hectares)"
                   type="number"
-                  step="0.1"
-                  value={formData.Area}
-                  onChange={(e) => {
-                    const area = parseFloat(e.target.value) || 1;
-                    setFormData({
-                      ...formData,
-                      Area: area,
-                      Fertilizer_Per_Area: formData.Fertilizer / area,
-                      Pesticide_Per_Area: formData.Pesticide / area,
-                    });
-                  }}
+                  min="0.01"
+                  step="any"
+                  value={formData.Area || ''}
+                  onChange={e => setFormData({ ...formData, Area: Number(e.target.value) })}
                   required
                 />
                 <Input
-                  label="Rainfall (mm)"
+                  label="Annual rainfall (mm)" min="0" max="10000"
                   type="number"
                   step="0.1"
                   value={formData.Annual_Rainfall}
@@ -138,17 +133,17 @@ export const YieldPage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <Input
-                  label="Total Fertilizer"
+                  label="Total fertilizer (kg)" min="0"
                   type="number"
-                  step="1"
+                  step="any"
                   value={formData.Fertilizer}
                   onChange={(e) => setFormData({ ...formData, Fertilizer: parseFloat(e.target.value) || 0 })}
                   required
                 />
                 <Input
-                  label="Total Pesticide"
+                  label="Total pesticide (kg)" min="0"
                   type="number"
-                  step="1"
+                  step="any"
                   value={formData.Pesticide}
                   onChange={(e) => setFormData({ ...formData, Pesticide: parseFloat(e.target.value) || 0 })}
                   required
@@ -165,6 +160,7 @@ export const YieldPage: React.FC = () => {
               >
                 Predict Crop Yield
               </Button>
+              </fieldset>
             </form>
           </GlassCard>
         </div>

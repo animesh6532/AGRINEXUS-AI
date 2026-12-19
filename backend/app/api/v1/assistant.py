@@ -145,6 +145,8 @@ async def analyze_image_with_copilot(
     label = result["predicted_pest" if pest else "predicted_disease"]
     title = "Pest identification" if pest else "Plant health"
     summary = f"{title}: {label} ({result['confidence']:.1%} model confidence)."
+    if pest and label == "Inconclusive":
+        summary = f"Pest identification inconclusive. Highest candidate score was {result['confidence']:.1%}."
     conversation = AssistantOrchestrator.get_or_create_conversation(user_id, conversation_id, db=db)
     if not conversation_id:
         conversation.title = title

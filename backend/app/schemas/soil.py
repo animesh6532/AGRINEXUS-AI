@@ -3,7 +3,7 @@ Pydantic schemas for Soil Organic Carbon Analysis API.
 """
 
 from typing import List, Dict, Optional, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class SoilAnalyzeRequest(BaseModel):
@@ -19,6 +19,13 @@ class SoilAnalyzeRequest(BaseModel):
     EC: float = Field(..., ge=0.0, le=100.0, description="Electrical Conductivity (mS/m)", example=15.0)
     NUTS_0: str = Field(..., description="NUTS-0 Country Code (e.g. DE, FR, IT)", example="DE")
     LC1: str = Field(..., description="Land Cover class code (e.g. B11, B12, C10)", example="B11")
+
+    @model_validator(mode="after")
+    def validate_texture(self):
+        # Allow for rounding to whole percentages in lab reports.
+        if abs(self.Clay + self.Silt + self.Sand - 100) > 1:
+            raise ValueError("Clay, silt and sand must total approximately 100%.")
+        return self
 
     model_config = {
         "populate_by_name": True
